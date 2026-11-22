@@ -76,9 +76,12 @@ export default function ChapterEditor({ initialNovel, number, initialHtml, initi
   async function save() {
     if (!dirty || busy || !title.trim()) return;
     await run(async () => {
-      const rendered = await api<{ html: string }>({ action: "preview", markdown });
+      // Render the reading view alongside the save instead of before it; a failure is reported after saving.
+      const rendering = api<{ html: string }>({ action: "preview", markdown });
+      rendering.catch(() => {});
       const next = await mutate("saveChapter", { title, markdown });
-      setNovel(next); setSavedHtml(rendered.html); forgetRecovery(); setMessage(t.saved);
+      setNovel(next); forgetRecovery();
+      setSavedHtml((await rendering).html); setMessage(t.saved);
     });
   }
   async function publish(remove = false) {

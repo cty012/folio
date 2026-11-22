@@ -1,7 +1,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import { createHash, randomUUID } from "node:crypto";
-import { countWords } from "./word-count.ts";
+import { countWords, countingRules } from "./word-count.ts";
 import { chapterOrder, contentsOf, filterContents } from "./contents.ts";
 import type { ContentsEntry } from "./definitions.ts";
 import type { StoredNovel, WorkspaceNovel, GenreState, NovelCharacter, CharacterRelation } from "./definitions.ts";
@@ -24,7 +24,7 @@ function safePath(...parts: string[]) {
       if (!segment || segment === "." || segment === ".." || segment.includes("\\"))
         throw new ContentError("Invalid content path.");
       current = path.join(current, segment);
-      if (fs.existsSync(current) && fs.lstatSync(current).isSymbolicLink())
+      if (fs.lstatSync(current, { throwIfNoEntry: false })?.isSymbolicLink())
         throw new ContentError("Content paths must not contain symbolic links.");
     }
   }
@@ -200,19 +200,59 @@ export function readMarkdown(id: string, file: string): string {
   catch (error) { throw new ContentError(`${id}/${file}: ${(error as Error).message}`); }
 }
 
-export function workspaceNovel(id: string): WorkspaceNovel {
+const digest = (markdown: string) => createHash("sha256").update(markdown).digest("hex");
+
+/** A text read from disk with its SHA-256, which names its snapshot and keys its cached word count. */
+type Text = { markdown: string; digest: string };
+type LoadedNovel = { novel: StoredNovel; texts: { draft: Text; published: Text | null }[]; revision: string };
+
+/** Reads a novel with every chapter's draft and published text, and the revision that detects concurrent edits. */
+function loadNovel(id: string): LoadedNovel {
   const novel = readNovel(id);
   if (!novel) throw new ContentError("Novel not found.", 404);
+  const read = (file: string): Text => { const markdown = readMarkdown(id, file); return { markdown, digest: digest(markdown) }; };
   const hash = createHash("sha256").update(JSON.stringify(novel));
-  const chapters = novel.chapters.map(chapter => {
-    const markdown = readMarkdown(id, chapter.contentFile);
-    hash.update(JSON.stringify([chapter.number, markdown]));
-    const publishedMarkdown = chapter.published ? readMarkdown(id, chapter.published.contentFile) : null;
-    if (publishedMarkdown !== null) hash.update(publishedMarkdown);
-    const unpublishedChanges = !!chapter.published && (chapter.published.title !== chapter.title || publishedMarkdown !== markdown);
-    return { ...chapter, markdown, wordCount: countWords(markdown), publishedWordCount: publishedMarkdown === null ? null : countWords(publishedMarkdown), unpublishedChanges };
+  const texts = novel.chapters.map(chapter => {
+    const draft = read(chapter.contentFile);
+    const published = chapter.published ? read(chapter.published.contentFile) : null;
+    hash.update(`\n${chapter.number}:${draft.digest}:${published?.digest ?? ""}`);
+    return { draft, published };
   });
-  return { ...novel, chapters, revision: hash.digest("hex") };
+  return { novel, texts, revision: hash.digest("hex") };
+}
+
+/** Bounded memo: forgets the oldest entry once full. */
+function remember<V>(map: Map<string, V>, key: string, value: V, limit: number) {
+  if (!map.has(key) && map.size >= limit) map.delete(map.keys().next().value!);
+  map.set(key, value);
+}
+
+// Next loads separate copies of this module for pages and for the API within one server process.
+// Keep the caches on the process instead, so opening a chapter also prepares its first save.
+type Caches = { rules: string; wordCounts: Map<string, number>; verifiedSnapshots: Map<string, string> };
+const shared = globalThis as typeof globalThis & { folioContentCaches?: Caches };
+const rules = countingRules();
+if (shared.folioContentCaches?.rules !== rules) shared.folioContentCaches = { rules, wordCounts: new Map(), verifiedSnapshots: new Map() };
+const { wordCounts, verifiedSnapshots } = shared.folioContentCaches;
+
+// Counting words parses Markdown, which dominated every load; reuse a count until the text changes.
+function wordCount(text: Text) {
+  let count = wordCounts.get(text.digest);
+  if (count === undefined) remember(wordCounts, text.digest, count = countWords(text.markdown), 20_000);
+  return count;
+}
+
+function toWorkspace({ novel, texts, revision }: LoadedNovel): WorkspaceNovel {
+  const chapters = novel.chapters.map((chapter, index) => {
+    const { draft, published } = texts[index];
+    const unpublishedChanges = !!chapter.published && (chapter.published.title !== chapter.title || published?.digest !== draft.digest);
+    return { ...chapter, markdown: draft.markdown, wordCount: wordCount(draft), publishedWordCount: published && wordCount(published), unpublishedChanges };
+  });
+  return { ...novel, chapters, revision };
+}
+
+export function workspaceNovel(id: string): WorkspaceNovel {
+  return toWorkspace(loadNovel(id));
 }
 
 function writeDurably(file: string, value: string) {
@@ -221,12 +261,22 @@ function writeDurably(file: string, value: string) {
   finally { fs.closeSync(descriptor); }
 }
 
-function snapshot(id: string, markdown: string) {
-  fs.mkdirSync(safePath("novels", id, "revisions"), { recursive: true });
-  const file = `revisions/${createHash("sha256").update(markdown).digest("hex")}.md`;
+// verifiedSnapshots: snapshots already compared byte for byte, with the size and modification time seen then.
+// Re-reading every unchanged snapshot on each save made saves slower as novels grew.
+function snapshot(id: string, markdown: string, hash = digest(markdown)) {
+  const file = `revisions/${hash}.md`;
   const target = safePath("novels", id, file);
-  if (!fs.existsSync(target)) atomicWrite(target, markdown);
-  else if (fs.readFileSync(target, "utf8") !== markdown) throw new ContentError("A retained snapshot was modified. Restore it from backup before saving.");
+  const stat = fs.statSync(target, { throwIfNoEntry: false });
+  if (!stat) {
+    fs.mkdirSync(safePath("novels", id, "revisions"), { recursive: true });
+    atomicWrite(target, markdown);
+    return file;
+  }
+  const stamp = `${stat.size}:${stat.mtimeMs}`;
+  if (verifiedSnapshots.get(target) !== stamp) {
+    if (fs.readFileSync(target, "utf8") !== markdown) throw new ContentError("A retained snapshot was modified. Restore it from backup before saving.");
+    remember(verifiedSnapshots, target, stamp, 100_000);
+  }
   return file;
 }
 
@@ -265,15 +315,16 @@ function recoverPending(id: string) {
   try { finishPending(id); } finally { fs.rmdirSync(lock); }
 }
 
-function commit(novel: StoredNovel, writes: DraftWrite[] = []) {
-  const index = safePath("novels", novel.id, "index.json");
-  if (fs.existsSync(index)) {
-    const old = normalize(JSON.parse(fs.readFileSync(index, "utf8")), novel.id);
+/** Writes `novel` and its draft files, first recording `previous` (as loaded under the write lock) in history. */
+function commit(novel: StoredNovel, writes: DraftWrite[] = [], previous?: LoadedNovel) {
+  if (previous) {
+    const old = structuredClone(previous.novel);
     // History points to immutable plain-text content, never mutable draft files.
-    for (const chapter of old.chapters) {
-      chapter.contentFile = snapshot(novel.id, readMarkdown(novel.id, chapter.contentFile));
-      if (chapter.published) chapter.published.contentFile = snapshot(novel.id, readMarkdown(novel.id, chapter.published.contentFile));
-    }
+    old.chapters.forEach((chapter, index) => {
+      const { draft, published } = previous.texts[index];
+      chapter.contentFile = snapshot(novel.id, draft.markdown, draft.digest);
+      if (chapter.published && published) chapter.published.contentFile = snapshot(novel.id, published.markdown, published.digest);
+    });
     const history = safePath("novels", novel.id, "history");
     fs.mkdirSync(history, { recursive: true });
     atomicWrite(path.join(history, `${Date.now()}-${randomUUID()}.json`), JSON.stringify(old, null, 2) + "\n");
@@ -295,7 +346,7 @@ export function deleteNovel(input: Mutation): { deleted: true; id: string } {
     throw error;
   }
   try {
-    if (input.revision !== workspaceNovel(id).revision)
+    if (input.revision !== loadNovel(id).revision)
       throw new ContentError("This novel changed in another tab or editor. Reload before deleting it.", 409);
     const trash = safePath(".trash", "novels");
     fs.mkdirSync(trash, { recursive: true });
@@ -337,10 +388,10 @@ export function mutateContent(input: Mutation): WorkspaceNovel {
     throw error;
   }
   try {
-    const current = workspaceNovel(id);
+    const current = loadNovel(id);
     if (input.revision !== current.revision)
       throw new ContentError("This novel changed in another tab or editor. Copy your unsaved text, then reload the latest version.", 409);
-    let novel = readNovel(id)!;
+    let novel = structuredClone(current.novel);
     const writes: DraftWrite[] = [];
     if (input.action === "updateNovel") {
       novel.title = text(input.title, "Title").trim();
@@ -383,18 +434,19 @@ export function mutateContent(input: Mutation): WorkspaceNovel {
       novel.chapters = order.map(number => novel.chapters.find(chapter => chapter.number === number)!);
       if (novel.contents) novel.contents = novel.chapters.map(chapter => ({ type: "chapter", number: chapter.number }));
     } else {
-      const chapter = novel.chapters.find(chapter => chapter.number === input.number);
-      if (!chapter) throw new ContentError("Chapter not found.", 404);
+      const position = novel.chapters.findIndex(chapter => chapter.number === input.number);
+      if (position < 0) throw new ContentError("Chapter not found.", 404);
+      const chapter = novel.chapters[position], { draft, published } = current.texts[position];
       if (input.action === "saveChapter") {
         const title = text(input.title, "Chapter title");
         const markdown = text(input.markdown, "Chapter content", 2_000_000, true);
-        if (chapter.published) chapter.published.contentFile = snapshot(id, readMarkdown(id, chapter.published.contentFile));
+        if (chapter.published && published) chapter.published.contentFile = snapshot(id, published.markdown, published.digest);
         chapter.title = title;
         chapter.contentFile = `chapter-${chapter.number}.md`;
         writes.push({ file: chapter.contentFile, markdown });
       } else if (input.action === "publishChapter") {
         // Freeze publication bytes, even for legacy files edited outside Folio.
-        chapter.published = { title: chapter.title, contentFile: snapshot(id, readMarkdown(id, chapter.contentFile)) };
+        chapter.published = { title: chapter.title, contentFile: snapshot(id, draft.markdown, draft.digest) };
         novel.publication = "published";
       } else if (input.action === "unpublishChapter") {
         chapter.published = null;
@@ -403,13 +455,13 @@ export function mutateContent(input: Mutation): WorkspaceNovel {
         // Retain Markdown and reserve this route ID even for snapshot-only indexes.
         const retainedFile = `chapter-${chapter.number}.md`;
         if (!fs.existsSync(safePath("novels", id, retainedFile)))
-          writes.push({ file: retainedFile, markdown: readMarkdown(id, chapter.contentFile) });
+          writes.push({ file: retainedFile, markdown: draft.markdown });
         novel.chapters = novel.chapters.filter(item => item.number !== chapter.number);
         if (novel.contents) novel.contents = filterContents(novel.contents, new Set(novel.chapters.map(chapter => chapter.number)));
         if (!novel.chapters.some(item => item.published)) novel.publication = "draft";
       } else throw new ContentError("Unknown action.");
     }
-    commit(novel, writes);
+    commit(novel, writes, current);
     return workspaceNovel(id);
   } finally { fs.rmdirSync(lock); }
 }

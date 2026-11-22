@@ -15,6 +15,9 @@ function readableText(node: Node): string {
   return ["paragraph", "heading", "listItem", "blockquote", "tableCell", "tableRow"].includes(node.type) ? `\n${content}\n` : content;
 }
 
+/** The counting code itself. Caches compare it, so editing the rules while the server runs never serves stale counts. */
+export const countingRules = () => [readableText, countWords].map(String).join("\n");
+
 /** Count chapter text, not Markdown syntax, image labels, or link destinations.
  * Each Han character counts as one; other letter/number runs count as words.
  */

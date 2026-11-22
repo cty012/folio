@@ -129,6 +129,23 @@ test('create, save, reopen, reorder, and publish only one chapter', () => {
   assert.equal(novel.publication, 'draft');
 });
 
+test('cached word counts and snapshot checks still notice files changed on disk', () => {
+  let novel = mutate(create(), 'createChapter', { title:'First' });
+  novel = mutate(novel, 'saveChapter', { number:1, title:'First', markdown:'one two three' });
+  novel = mutate(novel, 'publishChapter', { number:1 });
+  novel = mutate(novel, 'createChapter', { title:'Second' });
+  assert.equal(novel.chapters[0].wordCount, 3);
+  fs.writeFileSync(path.join(directory,'novels',novel.id,'chapter-1.md'), 'one two');
+  novel = workspaceNovel(novel.id);
+  assert.deepEqual([novel.chapters[0].wordCount, novel.chapters[0].publishedWordCount, novel.chapters[0].unpublishedChanges], [2, 3, true]);
+  // Restore the published text; the snapshot of it has been verified by the saves above.
+  fs.writeFileSync(path.join(directory,'novels',novel.id,'chapter-1.md'), 'one two three');
+  novel = mutate(workspaceNovel(novel.id), 'saveChapter', { number:2, title:'Second', markdown:'text' });
+  const snapshot = path.join(directory,'novels',novel.id,novel.chapters[0].published!.contentFile);
+  fs.writeFileSync(snapshot, 'one two thre!');
+  assert.throws(() => mutate(workspaceNovel(novel.id), 'saveChapter', { number:2, title:'Second', markdown:'more text' }), /retained snapshot was modified/);
+});
+
 test('chapters report when their saved draft differs from the published version', () => {
   let novel = mutate(create(), 'createChapter', { title:'First' });
   novel = mutate(novel, 'saveChapter', { number:1, title:'First', markdown:'Original text' });
