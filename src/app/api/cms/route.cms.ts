@@ -1,6 +1,7 @@
 import { ContentError, listNovels, mutateContent, workspaceNovel, listGenres, mutateGenres, deleteNovel, chapterHistory, readVersion,
-  deletedChapters, historyUsage, cleanHistory, listTrash, restoreNovel, purgeTrash, saveNotes } from "@/lib/content-store";
+  deletedChapters, historyUsage, cleanHistory, listTrash, restoreNovel, purgeTrash, saveNotes, setGoals, autosaveChapter, discardAutosave } from "@/lib/content-store";
 import { renderMarkdown } from "@/lib/markdown";
+import { exportNovel } from "@/lib/export";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -35,6 +36,11 @@ export async function GET(request: Request) {
       const markdown = readVersion(id, chapter, params.get("version")!);
       return Response.json({ markdown, html: await renderMarkdown(markdown) }, { headers: { "Cache-Control": "no-store" } });
     }
+    if (id && params.has("export")) {
+      const file = await exportNovel(id, params.get("export")!, params.get("source") === "published" ? "published" : "draft");
+      return new Response(new Uint8Array(file.data), { headers: { "Content-Type": file.type, "Cache-Control": "no-store",
+        "Content-Disposition": `attachment; filename="${file.name.replace(/[^\x20-\x7e]|["\\]/g, "_")}"; filename*=UTF-8''${encodeURIComponent(file.name)}` } });
+    }
     if (id && params.has("history")) return Response.json(chapterHistory(id, chapter), { headers: { "Cache-Control": "no-store" } });
     if (id && params.has("deleted")) return Response.json(deletedChapters(id), { headers: { "Cache-Control": "no-store" } });
     if (id && params.has("storage")) return Response.json(historyUsage(id), { headers: { "Cache-Control": "no-store" } });
@@ -56,7 +62,8 @@ export async function POST(request: Request) {
       const { done, value } = await reader.read();
       if (done) break;
       size += value.byteLength;
-      if (size > 8_100_000) { await reader.cancel(); throw new ContentError("Request is too large.", 413); }
+      // Large enough to import a whole manuscript in one request.
+      if (size > 64_000_000) { await reader.cancel(); throw new ContentError("Request is too large.", 413); }
       chunks.push(value);
     }
     let input;
@@ -69,6 +76,7 @@ export async function POST(request: Request) {
     }
     const actions: Record<string, (input: Record<string, unknown>) => unknown> = {
       deleteNovel, createGenre: mutateGenres, renameGenre: mutateGenres, cleanHistory, restoreNovel, purgeTrash, saveNotes,
+      setGoals, autosave: autosaveChapter, discardAutosave,
     };
     const result = (Object.hasOwn(actions, input.action) ? actions[input.action] : mutateContent)(input);
     return Response.json(result, { headers: { "Cache-Control": "no-store" } });

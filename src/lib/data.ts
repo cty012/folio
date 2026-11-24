@@ -10,9 +10,11 @@ function publicNovel(novel: ReturnType<typeof listNovels>[number]): Novel {
   return {
     id: novel.id, title: novel.title, author: novel.author, genre: novel.genre,
     description: novel.description, date: novel.date, status: novel.status,
-    characters: novel.characters ?? [],
+    // Other names only help the writer find mentions; readers never see them.
+    characters: (novel.characters ?? []).map(({ aliases: _private, ...character }) => character),
     characterCategories: novel.characterCategories ?? [],
     characterRelations: novel.characterRelations ?? [],
+    world: (novel.world ?? []).map(({ aliases: _private, ...entry }) => entry),
     contents: filterContents(contentsOf(novel), new Set(novel.chapters.filter(chapter => chapter.published).map(chapter => chapter.number))),
     chapters: novel.chapters.filter(chapter => chapter.published).map(chapter => ({
       number: chapter.number, title: chapter.published!.title,

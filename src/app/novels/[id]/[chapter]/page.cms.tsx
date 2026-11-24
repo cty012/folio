@@ -1,6 +1,6 @@
 import { requireLocalPage } from "@/lib/local-page";
 import { notFound } from "next/navigation";
-import { readNovel, workspaceNovel, readMarkdown, readNotes } from "@/lib/content-store";
+import { readNovel, workspaceNovel, readMarkdown, readNotes, readAutosave } from "@/lib/content-store";
 import { renderMarkdown } from "@/lib/markdown";
 import ChapterEditor from "@/components/cms/ChapterEditor";
 export const dynamic = "force-dynamic";
@@ -17,5 +17,5 @@ export default async function ChapterPage({ params, searchParams }: { params: Pr
   ]);
   const query = await searchParams;
   return <ChapterEditor key={`${id}:${item.number}`} initialNovel={novel} number={item.number} initialHtml={html} initialPublishedHtml={publishedHtml}
-    initialNotes={readNotes(id).chapters[item.number] ?? { summary: "", notes: "" }} startEditing={query.write === "1"} startNotes={query.notes === "1"} />;
+    initialNotes={readNotes(id).chapters[item.number] ?? { summary: "", notes: "" }} initialAutosave={readAutosave(id, item.number)} startEditing={query.write === "1"} startNotes={query.notes === "1"} />;
 }

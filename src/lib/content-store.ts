@@ -5,7 +5,8 @@ import { countWords, countingRules } from "./word-count.ts";
 import { chapterOrder, contentsOf, filterContents } from "./contents.ts";
 import { chapterVersions, deletedChapters as findDeleted, entriesToKeep, restoredPosition, MERGE_SAVES_MS, type HistoryChange, type HistoryChapter, type HistoryEntry } from "./history.ts";
 import { MAX_REPLACE, replaceAll, searchPattern } from "./search.ts";
-import type { ContentsEntry, ChapterVersion, DeletedChapter, HistoryUsage, TrashedNovel, NovelNotes, ChapterNotes } from "./definitions.ts";
+import { WORLD_KINDS } from "./definitions.ts";
+import type { ContentsEntry, ChapterVersion, DeletedChapter, HistoryUsage, TrashedNovel, NovelNotes, ChapterNotes, WorldEntry, WritingProgress, Autosave, Volume } from "./definitions.ts";
 import type { StoredNovel, WorkspaceNovel, GenreState, NovelCharacter, CharacterRelation } from "./definitions.ts";
 
 export class ContentError extends Error {
@@ -72,6 +73,39 @@ function record(value: unknown): Record<string, unknown> {
 
 type Cast = { characters: NovelCharacter[]; categories: string[]; relations: CharacterRelation[] };
 
+/** Other names for a character or world entry, without blanks or repeats. */
+function aliases(value: unknown): { aliases?: string[] } {
+  if (value === undefined || value === null) return {};
+  if (!Array.isArray(value) || value.length > 20) throw new ContentError("Other names must be a list of at most 20 names.");
+  const names = [...new Set(value.map(name => text(name, "Other name", 100, true).trim()).filter(Boolean))];
+  return names.length ? { aliases: names } : {};
+}
+
+/** Validates world entries, giving hand-written ones without an ID a stable one. */
+function worldEntries(raw: unknown = []): WorldEntry[] {
+  if (!Array.isArray(raw) || raw.length > 300) throw new ContentError("World entries must be a list of at most 300 entries.");
+  const ids = new Set<string>();
+  const entries = raw.map(value => {
+    const entry = record(value);
+    let id = "";
+    if (entry.id !== undefined) {
+      if (typeof entry.id !== "string" || !/^[a-z0-9][a-z0-9_-]{0,99}$/i.test(entry.id)) throw new ContentError("Use letters, numbers, hyphens, or underscores for a world entry ID.");
+      if (ids.has(entry.id)) throw new ContentError("World entry IDs must be unique.");
+      id = entry.id; ids.add(id);
+    }
+    if (!WORLD_KINDS.includes(entry.kind as WorldEntry["kind"])) throw new ContentError("Choose a place, faction, item or other kind of world entry.");
+    return { id, name: text(entry.name, "Name").trim(), kind: entry.kind as WorldEntry["kind"],
+      description: text(entry.description ?? "", "Description", 10000, true), ...aliases(entry.aliases) };
+  });
+  let next = 1;
+  for (const entry of entries) {
+    if (entry.id) continue;
+    while (ids.has(`entry-${next}`)) next++;
+    entry.id = `entry-${next}`; ids.add(entry.id);
+  }
+  return entries;
+}
+
 /** Validates character profiles together with their categories and relationships. */
 function cast(rawCharacters: unknown, rawCategories: unknown = [], rawRelations: unknown = []): Cast {
   if (!Array.isArray(rawCharacters) || rawCharacters.length > 100) throw new ContentError("Characters must be a list of at most 100 profiles.");
@@ -103,6 +137,7 @@ function cast(rawCharacters: unknown, rawCategories: unknown = [], rawRelations:
       role: text(character.role ?? "", "Character role", 200, true).trim(),
       introduction: text(character.introduction ?? "", "Character introduction", 10000, true),
       ...(category ? { category } : {}),
+      ...aliases(character.aliases),
     };
   });
   // Hand-written profiles may omit IDs; derive stable ones that avoid explicit IDs.
@@ -183,8 +218,11 @@ function normalize(value: unknown, id: string): StoredNovel {
     characters: [], // Placeholder that keeps the key's position in index.json.
     publication: (raw.publication ?? "published") as StoredNovel["publication"], chapters: ordered,
     ...(contents ? { contents } : {}),
+    ...withWorld(worldEntries(raw.world ?? [])),
   }, cast(raw.characters ?? [], raw.characterCategories ?? [], raw.characterRelations ?? []));
 }
+
+const withWorld = (world: WorldEntry[]) => world.length ? { world } : {};
 
 /** Stores a validated cast, leaving empty category and relationship lists out of index.json. */
 function withCast(novel: StoredNovel, { characters, categories, relations }: Cast): StoredNovel {
@@ -267,7 +305,7 @@ function toWorkspace({ novel, texts, revision }: LoadedNovel): WorkspaceNovel {
     const unpublishedChanges = !!chapter.published && (chapter.published.title !== chapter.title || published?.digest !== draft.digest);
     return { ...chapter, markdown: draft.markdown, wordCount: wordCount(draft), publishedWordCount: published && wordCount(published), unpublishedChanges };
   });
-  return { ...novel, chapters, revision };
+  return { ...novel, chapters, revision, progress: progressSummary(novel.id) };
 }
 
 export function workspaceNovel(id: string): WorkspaceNovel {
@@ -431,6 +469,8 @@ export function mutateContent(input: Mutation): WorkspaceNovel {
     let novel = structuredClone(current.novel);
     const writes: DraftWrite[] = [];
     let change: HistoryChange = { action: String(input.action) };
+    // Net words added by a save, for the daily writing goal.
+    let written = 0;
     // Changing a working file first freezes a published text that still points at it.
     const replaceDraft = (position: number, title: string, markdown: string) => {
       const chapter = novel.chapters[position], { published } = current.texts[position];
@@ -479,6 +519,47 @@ export function mutateContent(input: Mutation): WorkspaceNovel {
         throw new ContentError("Order must contain every chapter exactly once.");
       novel.chapters = order.map(number => novel.chapters.find(chapter => chapter.number === number)!);
       if (novel.contents) novel.contents = novel.chapters.map(chapter => ({ type: "chapter", number: chapter.number }));
+    } else if (input.action === "updateWorld") {
+      const world = worldEntries(input.world);
+      delete novel.world;
+      novel = { ...novel, ...withWorld(world) };
+    } else if (input.action === "publishChapters") {
+      // Publishes several chapters, such as a whole volume, as one change.
+      const numbers = new Set(Array.isArray(input.numbers) ? input.numbers : []), now = localTimestamp();
+      novel.chapters.forEach((chapter, position) => {
+        if (!numbers.has(chapter.number)) return;
+        const { draft } = current.texts[position];
+        const date = chapter.published ? chapter.published.date : now;
+        chapter.published = { title: chapter.title, contentFile: snapshot(id, draft.markdown, draft.digest), ...(date ? { date } : {}) };
+      });
+      if (!novel.chapters.some(chapter => numbers.has(chapter.number))) throw new ContentError("Choose chapters to publish.");
+      novel.publication = "published";
+    } else if (input.action === "importChapters") {
+      // Adds chapters, and the volumes they belong to, after the end of the novel.
+      const entries = Array.isArray(input.entries) ? input.entries.map(record) : [];
+      if (!entries.length || entries.length > 5000) throw new ContentError("An import must contain between 1 and 5,000 chapters and volumes.");
+      const volumes = !!novel.contents || entries.some(entry => entry.type === "volume");
+      const contents = contentsOf(novel);
+      let volume: Volume | null = null, number = Math.max(0, ...novel.chapters.map(chapter => chapter.number)) + 1;
+      for (const entry of entries) {
+        if (entry.type === "volume") {
+          volume = { type: "volume", id: randomUUID(), title: text(entry.title, "Volume title").trim(), description: text(entry.description ?? "", "Volume description", 10000, true), chapters: [] };
+          contents.push(volume);
+          continue;
+        }
+        if (entry.type !== "chapter") throw new ContentError("Unknown import entry.");
+        while (fs.existsSync(safePath("novels", id, `chapter-${number}.md`))) number++;
+        const file = `chapter-${number}.md`;
+        novel.chapters.push({ number, title: text(entry.title, "Chapter title"), contentFile: file, published: null });
+        writes.push({ file, markdown: text(entry.markdown, "Chapter content", 2_000_000, true) });
+        (volume ? volume.chapters : contents).push({ type: "chapter", number });
+        number++;
+      }
+      if (!writes.length) throw new ContentError("The file has no chapters to import.");
+      if (volumes) {
+        novel.contents = contents.filter(entry => entry.type === "chapter" || entry.chapters.length);
+        novel.chapters = chapterOrder(novel.contents).map(number => novel.chapters.find(chapter => chapter.number === number)!);
+      }
     } else if (input.action === "replaceText") {
       // One change, and so one history entry, for the whole replacement.
       const pattern = searchPattern(text(input.find, "Search text"), { matchCase: input.matchCase === true, wholeWord: input.wholeWord === true });
@@ -522,7 +603,9 @@ export function mutateContent(input: Mutation): WorkspaceNovel {
       const chapter = novel.chapters[position], { draft } = current.texts[position];
       change = { action: String(input.action), number: chapter.number };
       if (input.action === "saveChapter") {
-        replaceDraft(position, text(input.title, "Chapter title"), text(input.markdown, "Chapter content", 2_000_000, true));
+        const markdown = text(input.markdown, "Chapter content", 2_000_000, true);
+        written = wordCount({ markdown, digest: digest(markdown) }) - wordCount(draft);
+        replaceDraft(position, text(input.title, "Chapter title"), markdown);
       } else if (input.action === "publishChapter") {
         // Freeze publication bytes, even for legacy files edited outside Folio. A revision keeps the first publication
         // date, and a chapter published before dates were recorded stays undated rather than appearing new.
@@ -543,8 +626,103 @@ export function mutateContent(input: Mutation): WorkspaceNovel {
       } else throw new ContentError("Unknown action.");
     }
     commit(novel, writes, current, change);
+    if (input.action === "saveChapter" || input.action === "deleteChapter") dropAutosave(id, Number(input.number));
+    if (written) {
+      // The save itself succeeded; a progress file that cannot be written must not report it as failed.
+      try { recordWords(id, written); } catch (error) { console.error(error); }
+    }
     return workspaceNovel(id);
   });
+}
+
+// ---- Writing progress ----
+
+type Progress = { daily: number | null; target: number | null; days: Record<string, number> };
+
+/** Goals and words written per day, in progress.json. Not part of the manuscript or its history. */
+function readProgress(id: string): Progress {
+  const file = safePath("novels", id, "progress.json");
+  const empty: Progress = { daily: null, target: null, days: {} };
+  if (!fs.existsSync(file)) return empty;
+  try {
+    const raw = record(JSON.parse(fs.readFileSync(file, "utf8")));
+    const goal = (value: unknown) => typeof value === "number" && Number.isSafeInteger(value) && value > 0 ? value : null;
+    const days: Record<string, number> = {};
+    for (const [day, words] of Object.entries(raw.days && typeof raw.days === "object" ? raw.days : {}))
+      if (/^\d{4}-\d{2}-\d{2}$/.test(day) && typeof words === "number" && Number.isFinite(words)) days[day] = Math.round(words);
+    return { daily: goal(raw.daily), target: goal(raw.target), days };
+  } catch { return empty; }
+}
+
+const today = () => localTimestamp().slice(0, 10);
+
+function recordWords(id: string, words: number) {
+  const progress = readProgress(id), day = today();
+  progress.days[day] = (progress.days[day] ?? 0) + words;
+  atomicWrite(safePath("novels", id, "progress.json"), JSON.stringify(progress, null, 2) + "\n");
+}
+
+/** Today's words, the goals, and the last 90 days. */
+function progressSummary(id: string): WritingProgress {
+  const { daily, target, days } = readProgress(id);
+  const recent = Object.fromEntries(Object.entries(days).sort(([a], [b]) => a.localeCompare(b)).slice(-90));
+  const day = today();
+  return { day, today: days[day] ?? 0, daily, target, days: recent };
+}
+
+/** Sets the daily word goal and the target length; null clears one. */
+export function setGoals(input: Mutation): WritingProgress {
+  const id = identifier(input.id);
+  if (!readNovel(id)) throw new ContentError("Novel not found.", 404);
+  const goal = (value: unknown, name: string) => {
+    if (value === null || value === undefined || value === "" || value === 0) return null;
+    if (typeof value !== "number" || !Number.isSafeInteger(value) || value < 1 || value > 100_000_000) throw new ContentError(`${name} must be a whole number of words.`);
+    return value;
+  };
+  return withNovelLock(id, () => {
+    const progress = { ...readProgress(id), daily: goal(input.daily, "Daily goal"), target: goal(input.target, "Target length") };
+    atomicWrite(safePath("novels", id, "progress.json"), JSON.stringify(progress, null, 2) + "\n");
+    return progressSummary(id);
+  });
+}
+
+// ---- Autosave ----
+
+const autosaveFile = (id: string, number: number) => safePath("novels", id, ".autosave", `chapter-${number}.json`);
+
+/** Unsaved editor text kept on disk apart from the draft, if any. */
+export function readAutosave(id: string, number: number): Autosave | null {
+  if (!Number.isSafeInteger(number) || number < 1) return null;
+  const file = autosaveFile(identifier(id), number);
+  if (!fs.existsSync(file)) return null;
+  try {
+    const raw = record(JSON.parse(fs.readFileSync(file, "utf8")));
+    return typeof raw.title === "string" && typeof raw.markdown === "string" && typeof raw.savedAt === "number" ? { title: raw.title, markdown: raw.markdown, savedAt: raw.savedAt } : null;
+  } catch { return null; }
+}
+
+function dropAutosave(id: string, number: number) {
+  if (Number.isSafeInteger(number) && number > 0) fs.rmSync(autosaveFile(id, number), { force: true });
+}
+
+/** Stores the editor's unsaved text in .autosave/ without touching the draft or its history. */
+export function autosaveChapter(input: Mutation): { savedAt: number } {
+  const id = identifier(input.id), novel = readNovel(id);
+  if (!novel) throw new ContentError("Novel not found.", 404);
+  const number = input.number;
+  if (typeof number !== "number" || !novel.chapters.some(chapter => chapter.number === number)) throw new ContentError("Chapter not found.", 404);
+  const copy = { title: text(input.title, "Chapter title", 200, true), markdown: text(input.markdown, "Chapter content", 2_000_000, true), savedAt: Date.now() };
+  return withNovelLock(id, () => {
+    fs.mkdirSync(safePath("novels", id, ".autosave"), { recursive: true });
+    atomicWrite(autosaveFile(id, number), JSON.stringify(copy));
+    return { savedAt: copy.savedAt };
+  });
+}
+
+export function discardAutosave(input: Mutation): { discarded: true } {
+  const id = identifier(input.id);
+  if (!readNovel(id)) throw new ContentError("Novel not found.", 404);
+  return withNovelLock(id, () => { dropAutosave(id, Number(input.number)); return { discarded: true }; });
 }
 
 // ---- History ----

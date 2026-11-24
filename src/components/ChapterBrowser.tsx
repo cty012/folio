@@ -12,9 +12,9 @@ import WordCount from "./WordCount";
  * the panel shows the chosen one as a compact grid, and the search box finds any chapter by
  * title or number across the whole novel.
  */
-export default function ChapterBrowser({ novel, lastRead, onAddChapter, onOrganize, onDeleteChapter, onFindReplace, busy = false }: {
+export default function ChapterBrowser({ novel, lastRead, onAddChapter, onOrganize, onDeleteChapter, onFindReplace, onPublishMany, busy = false }: {
   novel: BookView; lastRead: number | null;
-  onAddChapter?: () => void; onOrganize?: () => void; onDeleteChapter?: (number: number) => void; onFindReplace?: () => void; busy?: boolean;
+  onAddChapter?: () => void; onOrganize?: () => void; onDeleteChapter?: (number: number) => void; onFindReplace?: () => void; onPublishMany?: () => void; busy?: boolean;
 }) {
   const t = useLabels();
   const sections = useMemo(() => contentsSections(novel), [novel]);
@@ -75,6 +75,7 @@ export default function ChapterBrowser({ novel, lastRead, onAddChapter, onOrgani
       <input type="search" value={query} placeholder={t.find_chapter} onChange={event => setQuery(event.target.value)} />
     </label>}
     {(onOrganize || onAddChapter) && <div className="section-actions">
+      {onPublishMany && novel.chapters.some(chapter => chapter.state !== "published") && <button className="button" disabled={busy} onClick={onPublishMany}><Icon name="check" size={15} />{t.publish_many}</button>}
       {onFindReplace && novel.chapters.length > 0 && <button className="button" disabled={busy} onClick={onFindReplace}><Icon name="replace" size={15} />{t.find_replace}</button>}
       {onOrganize && <button className="button" disabled={busy || !novel.chapters.length} onClick={onOrganize}><Icon name="list" size={15} />{t.organize_contents}</button>}
       {onAddChapter && <button className="button primary" disabled={busy} onClick={onAddChapter}><Icon name="plus" size={15} />{t.new_chapter}</button>}

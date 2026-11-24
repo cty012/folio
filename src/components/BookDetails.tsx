@@ -13,11 +13,18 @@ import RelationGraph from "./RelationGraph";
 import WordCount from "./WordCount";
 import Menu from "./cms/Menu";
 import { isoDate } from "@/lib/format";
+import type { Mentions } from "@/lib/mentions";
+import WorldSection from "./WorldSection";
 
-type Tab = "contents" | "characters" | "relationships" | "notes";
+type Tab = "contents" | "characters" | "relationships" | "world" | "notes" | "progress";
 
-export default function BookDetails({ novel, onEdit, onAddChapter, onEditCharacter, onReorderCharacters, onManageCategories, onEditRelation, onAddRelation, onDeleteNovel, onDeleteChapter, onOrganize, onFindReplace, menuItems, notes, feedHref, busy = false }: {
+export default function BookDetails({ novel, onEdit, onAddChapter, onEditCharacter, onReorderCharacters, onManageCategories, onEditRelation, onAddRelation, onDeleteNovel, onDeleteChapter, onOrganize, onFindReplace, menuItems, notes, feedHref, onEditWorld, onPublishMany, mentions, progress, busy = false }: {
   novel: BookView; onEdit?: () => void; onAddChapter?: () => void; busy?: boolean;
+  onEditWorld?: (index: number | null) => void; onPublishMany?: () => void;
+  /** Writing workspace only: which chapters mention each character and world entry. */
+  mentions?: Map<string, Mentions>;
+  /** The writer's progress tab. */
+  progress?: React.ReactNode;
   onFindReplace?: () => void;
   /** Extra entries for the novel's ⋯ menu, before Delete novel. */
   menuItems?: React.ReactNode;
@@ -39,7 +46,9 @@ export default function BookDetails({ novel, onEdit, onAddChapter, onEditCharact
     { id: "contents", label: t.contents, count: novel.chapters.length },
     ...(characters.length || editing ? [{ id: "characters" as const, label: t.characters_tab, count: characters.length }] : []),
     ...(relations.length || editing ? [{ id: "relationships" as const, label: t.relationships, count: relations.length }] : []),
+    ...(novel.world?.length || onEditWorld ? [{ id: "world" as const, label: t.world, count: novel.world?.length ?? 0 }] : []),
     ...(notes ? [{ id: "notes" as const, label: t.notes, count: -1 }] : []),
+    ...(progress ? [{ id: "progress" as const, label: t.progress, count: -1 }] : []),
   ];
   const [tab, setTab] = useState<Tab>("contents");
   const [focus, setFocus] = useState<string | null>(null);
@@ -130,13 +139,18 @@ export default function BookDetails({ novel, onEdit, onAddChapter, onEditCharact
           <span className="chapter-ordinal">{index + 1}</span><span className="latest-title">{chapter.title}</span><time dateTime={chapter.date}>{isoDate(chapter.date!)}</time>
         </Link></li>)}</ol>
       </section>}
-      <ChapterBrowser novel={novel} lastRead={lastRead} busy={busy} onAddChapter={onAddChapter} onOrganize={onOrganize} onDeleteChapter={onDeleteChapter} onFindReplace={onFindReplace} />
+      <ChapterBrowser novel={novel} lastRead={lastRead} busy={busy} onAddChapter={onAddChapter} onOrganize={onOrganize} onDeleteChapter={onDeleteChapter} onFindReplace={onFindReplace} onPublishMany={onPublishMany} />
     </section>
     {tabs.some(item => item.id === "characters") && <section id="panel-characters" className="book-panel" role="tabpanel" aria-labelledby="tab-characters" hidden={tab !== "characters"}>
       <CharacterSection characters={characters} categories={novel.characterCategories ?? []} relations={relations} busy={busy}
         onEdit={onEditCharacter} onReorder={onReorderCharacters} onManageCategories={onManageCategories}
-        onShowRelations={tabs.some(item => item.id === "relationships") ? showRelations : undefined} />
+        onShowRelations={tabs.some(item => item.id === "relationships") ? showRelations : undefined}
+        mentions={mentions} novelId={novel.id} chapters={novel.chapters} />
     </section>}
+    {tabs.some(item => item.id === "world") && <section id="panel-world" className="book-panel" role="tabpanel" aria-labelledby="tab-world" hidden={tab !== "world"}>
+      <WorldSection entries={novel.world ?? []} onEdit={onEditWorld} mentions={mentions} novelId={novel.id} chapters={novel.chapters} busy={busy} />
+    </section>}
+    {progress && <section id="panel-progress" className="book-panel" role="tabpanel" aria-labelledby="tab-progress" hidden={tab !== "progress"}>{progress}</section>}
     {notes && <section id="panel-notes" className="book-panel" role="tabpanel" aria-labelledby="tab-notes" hidden={tab !== "notes"}>{notes}</section>}
     {tabs.some(item => item.id === "relationships") && <section id="panel-relationships" className="book-panel" role="tabpanel" aria-labelledby="tab-relationships" hidden={tab !== "relationships"}>
       <RelationGraph characters={characters} categories={novel.characterCategories ?? []} relations={relations} focus={focus} onFocus={setFocus}

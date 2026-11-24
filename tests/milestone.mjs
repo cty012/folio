@@ -64,7 +64,8 @@ try {
   let novel = await post({action:'createNovel',title:'Milestone novel',author:'Test writer',genreKey:'Test genre'});
   const mutate = async (action,extra={}) => { novel = await post({action,id:novel.id,revision:novel.revision,...extra}); return novel; };
   await mutate('updateNovel',{title:'Milestone novel',author:'Updated writer',genreKey:'Test genre',description:'An edited novel description',status:'ongoing'});
-  await mutate('updateCharacters',{characters:[{name:'Mara Vale',role:'Cartographer',introduction:'A mapmaker with an <em>empty</em> atlas.'},{name:'Ivo Reed',role:'Courier',introduction:'He remembers every road.'}]});
+  await mutate('updateCharacters',{characters:[{name:'Mara Vale',role:'Cartographer',introduction:'A mapmaker with an <em>empty</em> atlas.',aliases:['PRIVATE_CHARACTER_ALIAS']},{name:'Ivo Reed',role:'Courier',introduction:'He remembers every road.'}]});
+  await mutate('updateWorld',{world:[{name:'PUBLIC_WORLD_NAME',kind:'place',description:'PUBLIC_WORLD_DESCRIPTION',aliases:['PRIVATE_WORLD_ALIAS']}]});
   const staleCharacters = novel.revision;
   await mutate('updateCharacters',{characters:[novel.characters[1],novel.characters[0]]});
   await post({action:'updateCharacters',id:novel.id,revision:staleCharacters,characters:[]},409);
@@ -141,6 +142,15 @@ try {
   assert.ok(trash.some(item => item.title === 'DELETED_NOVEL_TITLE'));
   await post({action:'purgeTrash',trashIds:['../novels']},400);
   assert.equal((await fetch(`${base}/feed.xml`)).status,404,'Feeds are static-only');
+  await post({action:'autosave',id:novel.id,number:1,title:'PRIVATE_AUTOSAVE_TITLE',markdown:'PRIVATE_AUTOSAVE_TEXT'});
+  await post({action:'setGoals',id:novel.id,daily:500,target:90000});
+  const epubResponse = await fetch(`${base}/api/cms/?id=${novel.id}&export=epub&source=published`);
+  assert.equal(epubResponse.status,200);
+  assert.equal(epubResponse.headers.get('content-type'),'application/epub+zip');
+  assert.equal((await fetch(`${base}/api/cms/?id=${novel.id}&export=docx&source=draft`)).status,200);
+  const printPage = await fetch(`${base}/novels/${novel.id}/print/?source=published`);
+  assert.equal(printPage.status,200);
+  assert.match(await printPage.text(),/PUBLISHED_SENTINEL/);
   const notesPage = await (await fetch(`${base}/novels/${novel.id}/chapter-1/`)).text();
   assert.match(notesPage,/PRIVATE_CHAPTER_SUMMARY/);
   const stale = novel.revision;
@@ -169,7 +179,7 @@ try {
   assert.ok(!exported.some(file => file.includes('chapter-2') || file.includes('/studio/') || file.includes('/api/')));
   for (const file of exported) {
     const bytes = fs.readFileSync(file);
-    for (const marker of ['PRIVATE_NOVEL_NOTES','PRIVATE_CHAPTER_SUMMARY','PRIVATE_CHAPTER_NOTES','PRIVATE_VOLUME_TITLE','PRIVATE_VOLUME_DESCRIPTION','PRIVATE_CHAPTER_TITLE','PRIVATE_CHAPTER_BODY','PRIVATE_NOVEL_TITLE','PRIVATE_WORKING_TITLE','PRIVATE_WORKING_BODY','PRIVATE_EXTERNAL_REVISION','PRIVATE_CHARACTER_NAME','PRIVATE_CHARACTER_INTRODUCTION','DELETED_CHAPTER_TITLE','DELETED_CHAPTER_BODY','DELETED_NOVEL_TITLE','DELETED_NOVEL_BODY']) assert.equal(bytes.includes(Buffer.from(marker)),false,`Private or deleted content leaked into ${file}`);
+    for (const marker of ['PRIVATE_CHARACTER_ALIAS','PRIVATE_WORLD_ALIAS','PRIVATE_AUTOSAVE_TITLE','PRIVATE_AUTOSAVE_TEXT','PRIVATE_NOVEL_NOTES','PRIVATE_CHAPTER_SUMMARY','PRIVATE_CHAPTER_NOTES','PRIVATE_VOLUME_TITLE','PRIVATE_VOLUME_DESCRIPTION','PRIVATE_CHAPTER_TITLE','PRIVATE_CHAPTER_BODY','PRIVATE_NOVEL_TITLE','PRIVATE_WORKING_TITLE','PRIVATE_WORKING_BODY','PRIVATE_EXTERNAL_REVISION','PRIVATE_CHARACTER_NAME','PRIVATE_CHARACTER_INTRODUCTION','DELETED_CHAPTER_TITLE','DELETED_CHAPTER_BODY','DELETED_NOVEL_TITLE','DELETED_NOVEL_BODY']) assert.equal(bytes.includes(Buffer.from(marker)),false,`Private or deleted content leaked into ${file}`);
     assert.equal(bytes.includes(Buffer.from('createNovel')),false,`CMS code leaked into ${file}`);
   }
   const staticPort = await freePort();
@@ -219,6 +229,9 @@ try {
   assert.equal((await fetch(`${staticBase}/novels/${novel.id}/feed.xml`)).status,200);
   assert.match(staticDetails,new RegExp(`href="/novels/${novel.id}/feed.xml"`));
   assert.ok(!staticDetails.includes('>'+labels.notes+'<'),'The notes tab is CMS-only');
+  assert.match(staticDetails,/PUBLIC_WORLD_NAME/);
+  assert.match(staticDetails,/PUBLIC_WORLD_DESCRIPTION/);
+  assert.ok(!staticDetails.includes('>'+labels.progress+'<'),'The progress tab is CMS-only');
   assert.equal((await fetch(`${staticBase}/studio/`)).status,404);
   assert.equal((await fetch(`${staticBase}/api/cms/`)).status,404);
   assert.equal((await fetch(`${staticBase}/novels/${novel.id}/chapter-2/`)).status,404);

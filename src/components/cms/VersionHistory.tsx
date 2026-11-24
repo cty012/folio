@@ -44,7 +44,7 @@ export default function VersionHistory({ novelId, number, savedTitle, savedMarkd
     <p className="form-hint">{t.version_history_hint}</p>
     {error && <p className="feedback error" role="alert">{error}</p>}
     {!versions ? <p className="panel-empty">{t.loading}</p> : <div className="history-layout">
-      <ol className="version-list" aria-label={t.version_history}>{versions.map(item => <li key={`${item.file}:${item.title}`}>
+      <ol className="version-list" aria-label={t.version_history}>{versions.map((item, index) => <li key={index}>
         <button aria-current={item.file === selected ? "true" : undefined} onClick={() => setSelected(item.file)}>
           <span className="version-time">{item.current ? t.version_current : item.savedAt === null ? t.version_earliest : formatTime(item.savedAt)}</span>
           <span className="version-meta">

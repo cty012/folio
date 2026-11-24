@@ -15,8 +15,8 @@ Open the local URL printed by the server. Reading and writing use the same pages
 
 - **Library:** create novels, edit each novel’s details, and add or rename genres beside the genre list. Search, filter, group, and sort your collection. Each novel gets a typographic cover generated from its title and author; its colour and layout follow the novel’s ID, so they stay the same when you rename it.
 - **Library:** the **Trash** at the bottom of the genre list holds deleted novels until you restore them or delete them permanently. **Recently updated** sorts novels by their latest published chapter.
-- **Novel page:** edit its title, author, description, genre, and status. The **Contents** tab shows one volume at a time, chosen from the list of volumes beside it; **Find a chapter** searches every chapter by title or number, and **Find and replace** searches the text of every chapter. Novels with more than five chapters list their **Latest chapters** first. Add chapters, and arrange them with **Organize chapters & volumes**. **Characters** and **Relationships** have tabs of their own (see below), and the private **Notes** tab holds your notes for the novel and an outline of chapter summaries. The **⋯** menu offers **Deleted chapters** and **History & storage**. In each browser, the page remembers the last chapter you opened and offers **Continue reading**.
-- **Chapter page:** the novel's contents stay beside the text and fit the window; in novels with more than 40 chapters only the current volume starts expanded. Read the working manuscript, choose **Edit chapter** to write in place, and save with **Save draft** or **⌘S / Ctrl+S**. **Preview** renders unsaved Markdown in the same reading surface. You can also inspect the published version here. **Notes** opens the chapter's summary and notes above the text, and **Version history** in the **⋯** menu lists every saved version.
+- **Novel page:** edit its title, author, description, genre, and status. The **Contents** tab shows one volume at a time, chosen from the list of volumes beside it; **Find a chapter** searches every chapter by title or number, and **Find and replace** searches the text of every chapter. Novels with more than five chapters list their **Latest chapters** first. Add chapters, and arrange them with **Organize chapters & volumes**. **Characters**, **Relationships** and **World** have tabs of their own (see below), the private **Notes** tab holds your notes for the novel and an outline of chapter summaries, and **Progress** tracks your writing goals. **Publish…** publishes several chapters at once. The **⋯** menu offers **Import chapters**, **Export**, **Deleted chapters** and **History & storage**. In each browser, the page remembers the last chapter you opened and offers **Continue reading**.
+- **Chapter page:** the novel's contents stay beside the text and fit the window; in novels with more than 40 chapters only the current volume starts expanded. Read the working manuscript, choose **Edit chapter** to write in place, and save with **Save draft** or **⌘S / Ctrl+S**. **Preview** renders unsaved Markdown in the same reading surface. You can also inspect the published version here. **Notes** opens the chapter's summary and notes above the text, and **Version history** in the **⋯** menu lists every saved version. While editing, the toolbar shows the words you have written today, **Focus** hides everything but the text, and **Autosave** below the editor keeps a copy of unsaved text on disk.
 
 The local build includes both drafts and published work in this navigation. Static exports use the same visual design and omit editing controls and unpublished content. The old `/studio/` URL redirects to the library.
 
@@ -66,6 +66,43 @@ Notes are stored in `notes.json` in the novel's folder. Edits made in another ta
 
 Replacing changes saved drafts and titles only, in one step. Published chapters keep their published text and show **Edited** until you publish them again, and each chapter's version history keeps the text from before the replacement. The search reads saved text, not unsaved typing in an open editor; save first. Markdown is searched as written, so a phrase broken up by formatting, such as `**Mara** Vale`, won't match `Mara Vale`.
 
+## Publishing several chapters
+
+**Publish…**, beside the novel's contents, lists every chapter waiting to be published: drafts, and published chapters with saved changes. They are grouped by volume, and every one starts ticked; tick or untick a whole volume with its checkbox, then choose **Publish N chapters**. This publishes each chapter's saved draft in one step, exactly as **Publish chapter** would, and new chapters share one publication time. Readers see them after you rebuild the site.
+
+## Writing goals
+
+The novel's **Progress** tab shows the words you have written today, the novel's length so far, and the last 30 days as a chart. Set a **Daily goal** and a **Target length** there; today's count turns green once you reach the goal, and consecutive days that meet it make a streak (any writing counts when there is no daily goal). The chapter toolbar shows today's count while you edit.
+
+Words are counted when you save a chapter: the difference between the new and the previous text, so deleting words counts against the day. Days follow this computer's calendar. Importing chapters and **Find and replace** aren't counted as writing. Goals and daily counts are kept in `progress.json` in the novel's folder, apart from the manuscript and its history, and are never exported.
+
+## Focus mode and autosave
+
+While editing a chapter, **Focus** hides the header, the contents and the notes and centres the text; the toolbar fades until you point at it, with the word counts, **Save draft** and **Exit focus**. Press **Esc** to leave.
+
+**Autosave**, a checkbox below the editor, is off until you turn it on; the choice is remembered in this browser. While it is on, unsaved text is copied to disk a few seconds after you stop typing, in `.autosave/chapter-N.json` inside the novel's folder. It never changes the draft or its history: **Save draft** still decides what the chapter is. Saving the chapter removes the copy, and so does closing the editor to discard your changes. If you leave without saving, the chapter offers the autosaved copy next time you open it, in any browser; **Restore it** puts the text back in the editor, and **Dismiss** deletes the copy. The browser's own recovery copy keeps working as before.
+
+## Import chapters
+
+**Import chapters**, in the novel's **⋯** menu, reads a `.txt`, `.md` or `.docx` file in the browser and shows the volumes and chapters found in it before anything is saved. Folio splits the text at whichever finds more chapters:
+
+- lines that read like headings, such as `第一章 灯塔`, `第十二回`, `序章`, `Chapter 3`, `Prologue`; `第一卷` and `Part One` start volumes;
+- the file's own headings: Markdown `#` headings, or Word's heading styles. When two levels are used and the upper one is rarer, the upper level becomes volumes.
+
+Text between a volume heading and its first chapter becomes the volume's description, and text before the first heading becomes a chapter named after the file. Plain text becomes one paragraph per line, with Chinese full-width indents removed; characters that Markdown would treat as formatting are escaped. Tick **The text is Markdown** to keep Markdown as written (on by default for `.md` files). Text files may be UTF-8 or GB18030/GBK. From Word documents, bold and italic text are kept; images, footnotes and comments are not.
+
+**Import N chapters** adds them as drafts after the last chapter, in one change, creating any volumes the file names. Publish them when they are ready.
+
+## Export
+
+**Export**, in the novel's **⋯** menu, makes a file from either the **Working drafts** (every chapter, as saved) or **Published chapters only** (what readers see):
+
+- **EPUB e-book** for e-readers and reading apps: a title page, a page for each volume, one file per chapter and a table of contents. Math becomes MathML, and images from `public/images/` are included; images from the web are replaced by their description.
+- **Word document** (`.docx`) for revising, editors and submissions: a title page, then each volume and chapter on a new page with Word's heading styles, so Word's navigation pane lists them. Formatting, lists, quotes and tables are kept; math is written as its TeX source, and images as their description.
+- **PDF**: opens the whole novel as one page laid out for printing. Choose **Print or save as PDF**, then **Save as PDF** in the print dialog.
+
+Exports are made on this computer and saved where your browser saves downloads; nothing is uploaded. A Word document exported by Folio can be imported again.
+
 ## Appearance
 
 The **Aa** button in the header sets the theme (follow the system, light, or dark) and the reading text size. It is available in both the writing workspace and static exports. These choices are stored in the browser, not in your content folder, so each reader and each device keeps its own.
@@ -112,6 +149,8 @@ data/
         ├── chapter-1.md       # working draft; edit in any text editor
         ├── chapter-2.md
         ├── notes.json         # private notes and chapter summaries; never exported
+        ├── progress.json      # writing goals and words written per day; never exported
+        ├── .autosave/         # unsaved editor text, when Autosave is on; never exported
         ├── revisions/         # immutable published/backup Markdown snapshots
         │   └── <content-hash>.md
         └── history/           # previous indexes referring to saved snapshots
@@ -298,6 +337,20 @@ Only `name` is required; `role`, `introduction`, and `category` can be omitted o
 - `characterCategories` sets the order of categories and may list empty ones. A category used by a character but missing from the list is added to its end.
 - A relationship reads “`from` is `to`’s `label`”, or “`from` and `to`: `label`” when `mutual` is `true`. Both characters must exist and be different.
 
+**Other names**, in a character's edit dialog, lists names the text also uses for them, such as nicknames, separated by commas. In the writing workspace, each character card shows how many chapters mention the character by any of these names, with links to the first and latest. Names are matched in saved drafts and titles; longer names win where they overlap (林舟 is not also counted as 舟), and Latin names match whole words only. Other names stay in the writing workspace: they are saved as `aliases` in `index.json` but never exported.
+
+### World
+
+The **World** tab lists the places, factions, items and other parts of the story's world, grouped by kind. **Add entry** takes a name, a kind, a description and other names; entry cards show where they are mentioned, like characters. Like characters, entries are for readers: a published novel's static export shows the tab when it has entries. They are stored in `index.json`:
+
+```json
+"world": [
+  { "id": "fog-harbour", "name": "Fog Harbour", "kind": "place", "description": "A port that disappears every autumn.", "aliases": ["the Harbour"] }
+]
+```
+
+`kind` is `place`, `faction`, `item` or `other`. A hand-written entry without an `id` gets `entry-1`, `entry-2`, … by position. The limits are 300 entries, 200 characters per name, 10,000 per description and 20 other names of up to 100 characters.
+
 Existing indexes without these fields continue to work. The limits are 100 profiles, 200 characters per name or role, 10,000 characters per introduction, 50 categories of up to 100 characters, and 500 relationships with labels of up to 60 characters.
 
 Like the synopsis, character profiles, categories, and relationships are reader-facing metadata, not private planning notes. They stay out of exports while the novel is a draft; the current ones of a published novel appear on its next static export without a separate publication step. Saves use the same conflict detection and metadata history as other novel details.
@@ -362,7 +415,7 @@ npm test
 npm run test:integration
 ```
 
-Unit tests cover saving, reopening, publication snapshots and dates, external edit conflicts, version history, restoring chapters and novels, history cleanup, notes, find and replace, text comparison, interrupted transaction recovery, path checks, legacy compatibility, and Markdown sanitization. Integration tests use a temporary library, build and run the production CMS, exercise the complete two-chapter workflow, then build a static export and scan all exported bytes for private content and CMS code. They check direct chapter URLs and absent CMS/draft routes, then rebuild `out/` using the repository’s demo library. Your manuscripts are not modified by these tests.
+Unit tests cover saving, reopening, publication snapshots and dates, external edit conflicts, version history, restoring chapters and novels, history cleanup, notes, find and replace, text comparison, batch publishing, world entries and mentions, writing goals, autosave, importing text and Word files, EPUB and Word export, interrupted transaction recovery, path checks, legacy compatibility, and Markdown sanitization. Integration tests use a temporary library, build and run the production CMS, exercise the complete two-chapter workflow, then build a static export and scan all exported bytes for private content and CMS code. They check direct chapter URLs and absent CMS/draft routes, then rebuild `out/` using the repository’s demo library. Your manuscripts are not modified by these tests.
 
 Static routes use `*.public.tsx`, and the feeds `*.public.ts`. The CMS route tree uses `*.cms.tsx` / `*.cms.ts`, including the editing controls composed into the shared library, novel, and chapter views; `pageExtensions` selects exactly one tree at build time. Shared components and the content service remain ordinary TypeScript files.
 

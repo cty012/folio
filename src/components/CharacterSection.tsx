@@ -5,8 +5,12 @@ import { characterGroups, initialOf, moveInCategory, relationsOf } from "@/lib/c
 import Clamp from "./Clamp";
 import { Icon } from "./Icons";
 import { useLabels } from "./Labels";
+import type { Mentions } from "@/lib/mentions";
+import MentionLine from "./Mentions";
 
-export default function CharacterSection({ characters, categories, relations, onEdit, onReorder, onManageCategories, onShowRelations, busy = false }: {
+export default function CharacterSection({ characters, categories, relations, onEdit, onReorder, onManageCategories, onShowRelations, mentions, novelId = "", chapters = [], busy = false }: {
+  /** Writing workspace only: where each character is mentioned. */
+  mentions?: Map<string, Mentions>; novelId?: string; chapters?: { number: number; title: string }[];
   characters: NovelCharacter[];
   categories: string[];
   relations: CharacterRelation[];
@@ -49,6 +53,7 @@ export default function CharacterSection({ characters, categories, relations, on
             <div><h3>{character.name}</h3>{character.role && <p className="character-role">{character.role}</p>}</div>
           </div>
           {character.introduction && <Clamp className="character-introduction" text={character.introduction} />}
+          {mentions && <MentionLine mentions={mentions.get(character.id)} novelId={novelId} chapters={chapters} />}
           {(onEdit || (linked > 0 && onShowRelations)) && <footer className="character-actions">
             {linked > 0 && onShowRelations ? <button className="text-button" onClick={() => onShowRelations(character.id)}><Icon name="link" size={14} />{t.relationships} {linked}</button> : <span />}
             {onEdit && <div>

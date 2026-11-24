@@ -21,6 +21,7 @@ const paths = {
   bookmark: "M6 3h12v18l-6-4-6 4V3Z",
   folder: "M3 6a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V6Z",
   note: "M6 3h9l4 4v14H6V3Zm9 0v4h4M9 12h7M9 16h5",
+  focus: "M4 9V4h5M15 4h5v5M20 15v5h-5M9 20H4v-5",
   history: "M3.5 12a8.5 8.5 0 1 0 2.6-6.1L3.5 8.5M3.5 4v4.5H8M12 7.5V12l3 2",
   replace: "M4 7h11m0 0-3-3m3 3-3 3M20 17H9m0 0 3-3m-3 3 3 3",
   feed: "M5 19h.01M5 11a8 8 0 0 1 8 8M5 5a14 14 0 0 1 14 14",

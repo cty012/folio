@@ -1,5 +1,5 @@
 "use client";
-import { useState } from "react";
+import { useMemo, useState } from "react";
 import { useRouter } from "next/navigation";
 import type { GenreState, NovelNotes, WorkspaceNovel } from "@/lib/definitions";
 import { bookView } from "@/lib/book-view";
@@ -11,14 +11,20 @@ import { api } from "./api";
 import DeleteDialog from "./DeleteDialog";
 import ContentsEditor from "./ContentsEditor";
 import { lastInVolume } from "@/lib/contents";
-import { CategoriesDialog, CharacterDialog, RelationDialog } from "./CastDialogs";
+import { CategoriesDialog, CharacterDialog, RelationDialog, WorldDialog } from "./CastDialogs";
+import { mentionIndex } from "@/lib/mentions";
+import PublishDialog from "./PublishDialog";
+import ImportDialog from "./ImportDialog";
+import ExportDialog from "./ExportDialog";
+import ProgressPanel from "./ProgressPanel";
 import { Icon } from "../Icons";
 import FindReplace from "./FindReplace";
 import { DeletedChaptersDialog, StorageDialog } from "./HistoryDialogs";
 import { NovelNotesPanel } from "./Notes";
 export default function NovelManager({ initialNovel, genres, notes }: { initialNovel: WorkspaceNovel; genres: GenreState; notes: NovelNotes }) {
   const [novel, setNovel] = useState(initialNovel); const t = useLabels(); const router = useRouter();
-  const [dialog, setDialog] = useState<"details" | "chapter" | "character" | "categories" | "relation" | "deleteNovel" | "deleteChapter" | "contents" | "findReplace" | "deleted" | "storage" | null>(null);
+  const [dialog, setDialog] = useState<"details" | "chapter" | "character" | "categories" | "relation" | "deleteNovel" | "deleteChapter" | "contents" | "findReplace" | "deleted" | "storage" | "world" | "publish" | "import" | "export" | null>(null);
+  const [worldIndex, setWorldIndex] = useState<number | null>(null);
   const [chapterDestination, setChapterDestination] = useState("");
   const [deleteNumber, setDeleteNumber] = useState<number | null>(null);
   const [characterIndex, setCharacterIndex] = useState<number | null>(null);
@@ -29,6 +35,13 @@ export default function NovelManager({ initialNovel, genres, notes }: { initialN
   const characters = novel.characters ?? [];
   const relations = novel.characterRelations ?? [];
   const character = characterIndex === null ? undefined : characters[characterIndex];
+  const world = novel.world ?? [];
+  // Which chapters mention each character and world entry, by any of their names.
+  const mentions = useMemo(() => {
+    const index = (items: { id: string; name: string; aliases?: string[] }[]) => mentionIndex(novel.chapters, items.map(item => ({ id: item.id, names: [item.name, ...(item.aliases ?? [])] })));
+    return { characters: index(novel.characters ?? []), world: index(novel.world ?? []) };
+  }, [novel.chapters, novel.characters, novel.world]);
+  const length = novel.chapters.reduce((sum, chapter) => sum + (chapter.wordCount ?? 0), 0);
   async function mutate(action: string, fields: object = {}, next?: (novel: WorkspaceNovel) => void) {
     setBusy(true); setError("");
     try {
@@ -39,6 +52,8 @@ export default function NovelManager({ initialNovel, genres, notes }: { initialN
   // Dialogs that save on their own report each new version of the novel here.
   const changed = (next: WorkspaceNovel) => { setNovel(next); router.refresh(); };
   const menuItems = <>
+    <button disabled={busy} onClick={() => setDialog("import")}><Icon name="plus" size={15} />{t.import_chapters}</button>
+    <button disabled={busy || !novel.chapters.length} onClick={() => setDialog("export")}><Icon name="book" size={15} />{t.export}</button>
     <button disabled={busy} onClick={() => setDialog("deleted")}><Icon name="history" size={15} />{t.deleted_chapters}</button>
     <button disabled={busy} onClick={() => setDialog("storage")}><Icon name="storage" size={15} />{t.history_storage}</button>
   </>;
@@ -46,6 +61,9 @@ export default function NovelManager({ initialNovel, genres, notes }: { initialN
     {error && !dialog && <p className="page-width feedback error" role="alert">{error}</p>}
     <BookDetails novel={bookView(novel)} busy={busy} menuItems={menuItems} onFindReplace={() => setDialog("findReplace")}
       notes={<NovelNotesPanel novel={novel} initial={notes} />}
+      progress={<ProgressPanel novelId={novel.id} progress={novel.progress} length={length} onChanged={progress => setNovel(current => ({ ...current, progress }))} />}
+      onEditWorld={index => { setWorldIndex(index); setDialog("world"); }} onPublishMany={() => setDialog("publish")}
+      mentions={new Map([...mentions.characters, ...mentions.world])}
       onEdit={() => setDialog("details")} onOrganize={() => setDialog("contents")} onDeleteNovel={() => setDialog("deleteNovel")}
       onAddChapter={() => { setChapterDestination(""); setDialog("chapter"); }}
       onDeleteChapter={number => { setDeleteNumber(number); setDialog("deleteChapter"); }}
@@ -65,6 +83,16 @@ export default function NovelManager({ initialNovel, genres, notes }: { initialN
     {dialog === "findReplace" && <FindReplace novel={novel} onChanged={changed} onClose={close} />}
     {dialog === "deleted" && <DeletedChaptersDialog novel={novel} onChanged={changed} onClose={close} />}
     {dialog === "storage" && <StorageDialog novelId={novel.id} onClose={close} />}
+    {dialog === "publish" && <PublishDialog novel={novel} onChanged={changed} onClose={close} />}
+    {dialog === "import" && <ImportDialog novel={novel} onChanged={changed} onClose={close} />}
+    {dialog === "export" && <ExportDialog novelId={novel.id} hasPublished={novel.chapters.some(chapter => chapter.published)} onClose={close} />}
+    {dialog === "world" && <WorldDialog entry={worldIndex === null ? undefined : world[worldIndex]} busy={busy} error={error} onClose={close}
+      onSave={entry => {
+        const updated = [...world];
+        if (worldIndex === null) updated.push(entry); else updated[worldIndex] = entry;
+        mutate("updateWorld", { world: updated });
+      }}
+      onRemove={() => mutate("updateWorld", { world: world.filter((_, index) => index !== worldIndex) })} />}
     {dialog === "contents" && <Modal title={t.organize_contents} onClose={close} busy={busy}>
       {error && <p className="feedback error" role="alert">{error}</p>}
       <ContentsEditor novel={novel} busy={busy} onCancel={close} onSave={contents => mutate("updateContents", { contents })} />

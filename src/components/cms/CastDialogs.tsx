@@ -1,6 +1,7 @@
 "use client";
 import { useId, useState } from "react";
-import type { CharacterRelation, NovelCharacter } from "@/lib/definitions";
+import type { CharacterRelation, NovelCharacter, WorldEntry } from "@/lib/definitions";
+import { WORLD_KINDS } from "@/lib/definitions";
 import { categoryNames } from "@/lib/cast";
 import { Icon } from "../Icons";
 import { useLabels } from "../Labels";
@@ -10,6 +11,17 @@ import Modal from "./Modal";
 /** IDs only need to be unique within one novel; randomUUID is unavailable outside secure contexts. */
 export function newId() {
   return typeof crypto.randomUUID === "function" ? crypto.randomUUID() : `c-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}`;
+}
+
+/** Other names typed as one line, separated by commas in either language. */
+const splitNames = (value: FormDataEntryValue | null) => String(value ?? "").split(/[,，、;；]/).map(name => name.trim()).filter(Boolean).slice(0, 20);
+
+function OtherNames({ names }: { names?: string[] }) {
+  const t = useLabels();
+  return <>
+    <label>{t.other_names}<input name="aliases" defaultValue={names?.join(", ")} maxLength={2100} autoComplete="off" /></label>
+    <p className="form-hint">{t.other_names_hint}</p>
+  </>;
 }
 
 function Feedback({ error }: { error: string }) {
@@ -31,6 +43,7 @@ export function CharacterDialog({ character, characters, categories, busy, error
       onSave({
         id: character?.id ?? newId(), name: String(fields.get("name")), role: String(fields.get("role")),
         introduction: String(fields.get("introduction")), ...(category ? { category } : {}),
+        aliases: splitNames(fields.get("aliases")),
       });
     }}><fieldset disabled={busy}>
       <label>{t.character_name}<input name="name" defaultValue={character?.name} required maxLength={200} data-autofocus /></label>
@@ -42,6 +55,7 @@ export function CharacterDialog({ character, characters, categories, busy, error
       <p className="form-hint">{t.category_hint}</p>
       <label>{t.character_introduction}<textarea name="introduction" defaultValue={character?.introduction} rows={6} maxLength={10000} /></label>
       <p className="form-hint">{t.characters_hint}</p>
+      <OtherNames names={character?.aliases} />
       <footer className="form-actions split-actions">
         {character && <button type="button" className="text-button danger-link" onClick={() => { if (window.confirm(t.remove_character_confirm)) onRemove(); }}>{t.remove_character}</button>}
         <button type="button" className="button" onClick={onClose}>{t.cancel}</button><button className="button primary">{busy ? t.saving : t.save_changes}</button>
@@ -134,6 +148,34 @@ export function RelationDialog({ relation, from, characters, relations, busy, er
       <footer className="form-actions split-actions">
         {relation && <button type="button" className="text-button danger-link" onClick={onRemove}>{t.remove_relationship}</button>}
         <button type="button" className="button" onClick={onClose}>{t.cancel}</button><button className="button primary" disabled={same}>{busy ? t.saving : t.save_changes}</button>
+      </footer>
+    </fieldset></form>
+  </Modal>;
+}
+
+/** Add or edit a place, faction, item or other world entry. */
+export function WorldDialog({ entry, busy, error, onClose, onSave, onRemove }: {
+  entry?: WorldEntry; busy: boolean; error: string; onClose: () => void; onSave: (entry: WorldEntry) => void; onRemove: () => void;
+}) {
+  const t = useLabels();
+  return <Modal title={entry ? t.edit_entry : t.add_entry} onClose={onClose} busy={busy}>
+    <Feedback error={error} />
+    <form className="edit-form" onSubmit={event => {
+      event.preventDefault();
+      const fields = new FormData(event.currentTarget);
+      onSave({ id: entry?.id ?? newId(), name: String(fields.get("name")), kind: String(fields.get("kind")) as WorldEntry["kind"],
+        description: String(fields.get("description")), aliases: splitNames(fields.get("aliases")) });
+    }}><fieldset disabled={busy}>
+      <div className="form-columns">
+        <label>{t.entry_name}<input name="name" defaultValue={entry?.name} required maxLength={200} data-autofocus /></label>
+        <label>{t.entry_kind}<select name="kind" defaultValue={entry?.kind ?? "place"}>{WORLD_KINDS.map(kind => <option key={kind} value={kind}>{t[`kind_${kind}`]}</option>)}</select></label>
+      </div>
+      <label>{t.entry_description}<textarea name="description" defaultValue={entry?.description} rows={6} maxLength={10000} /></label>
+      <p className="form-hint">{t.world_hint}</p>
+      <OtherNames names={entry?.aliases} />
+      <footer className="form-actions split-actions">
+        {entry && <button type="button" className="text-button danger-link" onClick={() => { if (window.confirm(t.remove_entry_confirm)) onRemove(); }}>{t.remove_entry}</button>}
+        <button type="button" className="button" onClick={onClose}>{t.cancel}</button><button className="button primary">{busy ? t.saving : t.save_changes}</button>
       </footer>
     </fieldset></form>
   </Modal>;

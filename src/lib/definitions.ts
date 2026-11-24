@@ -11,7 +11,14 @@ export type NovelCharacter = {
   introduction: string;
   /** Name of one of the novel's character categories. Omitted when uncategorized. */
   category?: string;
+  /** Other names used in the text. Writing workspace only: they find mentions and are never exported. */
+  aliases?: string[];
 };
+
+export const WORLD_KINDS = ["place", "faction", "item", "other"] as const;
+export type WorldKind = typeof WORLD_KINDS[number];
+/** A place, faction, item or idea in the story's world. Reader-facing, like characters. */
+export type WorldEntry = { id: string; name: string; kind: WorldKind; description: string; aliases?: string[] };
 
 /** A labelled link between two characters: "{from} is {to}'s {label}", or both ways when mutual. */
 export type CharacterRelation = { from: string; to: string; label: string; mutual?: boolean };
@@ -37,8 +44,19 @@ export type StoredNovel = Omit<Novel, "chapters"> & {
   chapters: StoredChapter[];
 };
 
+/** Words written per day (net, by the writer's local date) and the novel's goals. */
+export type WritingProgress = {
+  /** The writer's local date (YYYY-MM-DD) and the words written on it. */
+  day: string; today: number;
+  daily: number | null; target: number | null;
+  days: Record<string, number>;
+};
+/** Unsaved editor text the writing workspace stored on disk, apart from the draft. */
+export type Autosave = { title: string; markdown: string; savedAt: number };
+
 export type WorkspaceNovel = Omit<StoredNovel, "chapters"> & {
   revision: string;
+  progress: WritingProgress;
   chapters: (StoredChapter & {
     markdown: string;
     publishedWordCount: number | null;
@@ -59,6 +77,7 @@ export type Novel = {
   /** Display order of character categories. */
   characterCategories?: string[];
   characterRelations?: CharacterRelation[];
+  world?: WorldEntry[];
   contents?: ContentsEntry[];
   chapters: Chapter[];
 };
