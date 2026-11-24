@@ -117,6 +117,13 @@
 :root[data-reading-size="1"] { --reading-size: 17.5px; }
 :root[data-reading-size="3"] { --reading-size: 21px; }
 :root[data-reading-size="4"] { --reading-size: 23.5px; }
+/* Reading choices from the Aa menu: typeface, line spacing, and line length in ems. */
+:root { --reading-font: var(--serif); --reading-leading: 1.85; --reading-measure: 34; }
+:root[data-reading-font="sans"] { --reading-font: var(--sans); }
+:root[data-line-spacing="compact"] { --reading-leading: 1.6; }
+:root[data-line-spacing="loose"] { --reading-leading: 2.15; }
+:root[data-page-width="narrow"] { --reading-measure: 28; }
+:root[data-page-width="wide"] { --reading-measure: 42; }
 
 @theme inline {
   --color-background: var(--background);
@@ -336,6 +343,8 @@ a { text-decoration: none; }
 }
 .appearance-panel .segmented { display: flex; }
 .appearance-panel .segmented button { padding-inline: 6px; }
+.appearance-panel .font-choice.serif { font-family: var(--serif); }
+.appearance-panel .font-choice.sans { font-family: var(--sans); }
 
 .state-badge {
   display: inline-flex;
@@ -1235,16 +1244,16 @@ a { text-decoration: none; }
   --tw-prose-pre-bg: var(--code-bg);
   --tw-prose-th-borders: var(--border-strong);
   --tw-prose-td-borders: var(--border);
-  max-width: 34em;
+  max-width: calc(var(--reading-measure) * 1em);
   margin-inline: auto;
   color: var(--foreground);
-  font-family: var(--serif);
+  font-family: var(--reading-font);
   font-size: var(--reading-size);
-  line-height: 1.85;
+  line-height: var(--reading-leading);
   line-break: strict;
   overflow-wrap: anywhere;
 }
-.reader-prose :is(h1, h2, h3, h4) { font-family: var(--serif); font-weight: 600; line-height: 1.35; text-wrap: balance; }
+.reader-prose :is(h1, h2, h3, h4) { font-family: var(--reading-font); font-weight: 600; line-height: 1.35; text-wrap: balance; }
 .reader-prose h1 { font-size: 1.5em; }
 .reader-prose h2 { margin-top: 1.8em; font-size: 1.3em; }
 .reader-prose h3 { font-size: 1.12em; }
@@ -1273,7 +1282,8 @@ a { text-decoration: none; }
 .reader-prose .markdown-table [align="right"] { text-align: right; }
 .reader-justified p { text-align: justify; }
 
-.reader-pagination { display: grid; grid-template-columns: 1fr 1fr; gap: 14px; padding: 24px 0 64px; }
+/* The bottom padding keeps the last links clear of the bookmark dock. */
+.reader-pagination { display: grid; grid-template-columns: 1fr 1fr; gap: 14px; padding: 24px 0 96px; }
 .reader-pagination a {
   display: flex;
   align-items: center;
@@ -1307,7 +1317,7 @@ a { text-decoration: none; }
   .reader-paper { margin-inline: -20px; padding: 44px 24px 44px; border-inline: 0; border-radius: 0; box-shadow: none; }
   .chapter-heading { margin-bottom: 36px; }
   .reader-prose { font-size: calc(var(--reading-size) - 1px); }
-  .reader-pagination { padding-bottom: 40px; }
+  .reader-pagination { padding-bottom: 88px; }
   .reader-pagination a { padding: 14px; }
   .reader-pagination strong { font-size: 15.5px; }
 }
@@ -1332,7 +1342,7 @@ a { text-decoration: none; }
 .recovery { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 16px; }
 .recovery span { margin-right: auto; }
 
-.inline-editor { max-width: calc(var(--reading-size) * 34); margin-inline: auto; }
+.inline-editor { max-width: calc(var(--reading-size) * var(--reading-measure)); margin-inline: auto; }
 .inline-title { display: block; }
 .chapter-title-input {
   display: block;
@@ -1363,9 +1373,9 @@ a { text-decoration: none; }
   outline: 0;
   background: transparent;
   color: var(--foreground);
-  font-family: var(--serif);
+  font-family: var(--reading-font);
   font-size: var(--reading-size);
-  line-height: 1.85;
+  line-height: var(--reading-leading);
   resize: vertical;
 }
 .manuscript-field textarea::placeholder { color: var(--faint); }
@@ -1676,6 +1686,58 @@ a { text-decoration: none; }
 
 @media (max-width: 760px) {
   .progress-value { font-size: 28px; }
+}
+
+/* ════════════════════════════════════════════════════════════════════════
+   Reading: places, bookmarks, search in the text, offline copies
+   ════════════════════════════════════════════════════════════════════════ */
+
+.reader-dock { position: fixed; right: max(16px, env(safe-area-inset-right)); bottom: max(16px, env(safe-area-inset-bottom)); z-index: 30; display: flex; gap: 6px; padding: 5px; border: 1px solid var(--border); border-radius: 14px; background: color-mix(in srgb, var(--surface) 92%, transparent); box-shadow: var(--shadow-popover); backdrop-filter: blur(10px); }
+.dock-button { position: relative; display: inline-flex; align-items: center; justify-content: center; gap: 4px; min-width: 40px; min-height: 40px; padding: 0 10px; border: 0; border-radius: 10px; background: transparent; color: var(--muted); }
+.dock-button:hover { background: var(--soft); color: var(--foreground); }
+.dock-button[aria-pressed="true"] { background: var(--accent-soft); color: var(--accent); }
+.dock-button[aria-pressed="true"] svg { fill: currentColor; }
+.dock-button small { font-size: 12px; font-variant-numeric: tabular-nums; }
+.dock-panel { position: absolute; right: 0; bottom: calc(100% + 8px); width: min(360px, calc(100vw - 32px)); max-height: min(60dvh, 480px); padding: 14px; overflow-y: auto; border: 1px solid var(--border); border-radius: 14px; background: var(--surface); box-shadow: var(--shadow-popover); }
+.dock-panel .panel-empty { padding: 12px 14px; font-size: 13.5px; }
+.bookmark-list { margin: 0; padding: 0; list-style: none; }
+.bookmark-list li { display: flex; align-items: flex-start; gap: 4px; border-bottom: 1px solid var(--border); }
+.bookmark-list li:last-child { border-bottom: 0; }
+.bookmark-list a { display: flex; flex-direction: column; gap: 2px; flex: 1; min-width: 0; padding: 9px 2px; color: var(--foreground); }
+.bookmark-chapter { overflow: hidden; color: var(--muted); font-size: 12.5px; text-overflow: ellipsis; white-space: nowrap; }
+.bookmark-excerpt { font: 15px/1.55 var(--serif); overflow-wrap: anywhere; }
+.bookmark-list a:hover .bookmark-excerpt { color: var(--accent); }
+.bookmark-list small { color: var(--faint); font-size: 11.5px; }
+.bookmark-list .icon-button { margin-top: 6px; color: var(--faint); }
+.bookmarks-section .bookmark-list a { padding-block: 8px; }
+.resume-notice { position: fixed; left: 50%; bottom: max(20px, env(safe-area-inset-bottom)); z-index: 31; display: flex; flex-wrap: wrap; align-items: center; gap: 4px 14px; max-width: calc(100vw - 140px); padding: 9px 16px; border: 1px solid var(--border); border-radius: 999px; background: var(--surface); box-shadow: var(--shadow-popover); font-size: 13.5px; transform: translateX(-50%); }
+.resume-notice .text-button { color: var(--accent); font-weight: 500; }
+@keyframes place-flash { from { background: var(--accent-soft); } to { background: transparent; } }
+.place-flash { border-radius: 4px; animation: place-flash 2.4s ease-out; }
+/* The search-match highlight style is added by ReadingPlace: the CSS build can't parse that selector yet. */
+@media (max-width: 620px) {
+  .resume-notice { left: 16px; max-width: calc(100vw - 150px); transform: none; border-radius: 14px; }
+}
+
+.text-search { margin-top: 26px; }
+.text-search h3 { display: flex; align-items: baseline; gap: 10px; margin: 0 0 8px; }
+.text-search h3 small { color: var(--faint); font-size: 12px; letter-spacing: 0; text-transform: none; }
+.text-results { margin: 0; padding: 0; list-style: none; }
+.text-results li { padding: 10px 2px; border-bottom: 1px solid var(--border); }
+.text-result-title { display: flex; align-items: baseline; gap: 12px; color: var(--foreground); }
+.text-result-title span:nth-child(2) { flex: 1; min-width: 0; font: 16px/1.45 var(--serif); overflow-wrap: anywhere; }
+.text-result-title small { color: var(--faint); font-size: 12px; }
+.text-result-title:hover span:nth-child(2) { color: var(--accent); }
+.text-results .find-snippet { display: block; padding-left: calc(2.2em + 12px); }
+.text-results .find-snippet:hover { color: var(--foreground); }
+
+.offline-copy { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 4px 10px; color: var(--muted); font-size: 13px; }
+.offline-copy.saved { color: var(--published); }
+.offline-copy.saved .text-button { font-size: 13px; }
+.offline-copy.failed { color: var(--danger); }
+
+@media print {
+  .reader-dock, .resume-notice { display: none !important; }
 }
 
 @media (prefers-reduced-motion: reduce) {

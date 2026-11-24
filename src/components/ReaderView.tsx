@@ -8,6 +8,7 @@ import WordCount from "./WordCount";
 import { contentsOf } from "@/lib/contents";
 import { lastReadKey } from "@/lib/appearance";
 import { proseClass } from "@/lib/prose";
+import ReadingPlace from "./ReadingPlace";
 
 /** Novels longer than this open the contents rail with only the current volume expanded. */
 const COLLAPSE_AFTER = 40;
@@ -26,6 +27,7 @@ export default function ReaderView({ novel, number, title, html, toolbar, editor
   const previous = novel.chapters[index - 1]; const next = novel.chapters[index + 1];
   const prose = useMemo(() => proseClass(html), [html]);
   const rail = useRef<HTMLElement>(null);
+  const article = useRef<HTMLElement>(null);
   const railList = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
@@ -92,8 +94,10 @@ export default function ReaderView({ novel, number, title, html, toolbar, editor
             <span className="chapter-rule" />
             <p className="reader-word-count"><WordCount count={wordCount ?? novel.chapters[index]?.wordCount ?? 0} /></p>
           </header>
-          {editor || <article className={prose} dangerouslySetInnerHTML={{ __html: html }} />}
+          {editor || <article ref={article} className={prose} dangerouslySetInnerHTML={{ __html: html }} />}
         </div>
+        {/* Mounted while editing too, so closing the editor never jumps back to an older place. */}
+        <ReadingPlace key={number} novelId={novel.id} number={number} title={title} chapters={novel.chapters} article={article} editing={!!editor} />
         <footer className="reader-pagination">
           {previous ? <Link href={`/novels/${novel.id}/chapter-${previous.number}/`}><Icon name="back" size={18} /><span><small>{t.previous_chapter}</small><strong>{previous.title}</strong></span></Link> : <span />}
           {next ? <Link className="next-chapter" href={`/novels/${novel.id}/chapter-${next.number}/`}><span><small>{t.next_chapter}</small><strong>{next.title}</strong></span><Icon name="arrow" size={18} /></Link> : <Link className="next-chapter" href={`/novels/${novel.id}/`}><span><small>{t.end_novel}</small><strong>{t.back_contents}</strong></span><Icon name="list" size={18} /></Link>}

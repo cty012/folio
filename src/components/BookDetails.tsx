@@ -15,10 +15,16 @@ import Menu from "./cms/Menu";
 import { isoDate } from "@/lib/format";
 import type { Mentions } from "@/lib/mentions";
 import WorldSection from "./WorldSection";
+import { BookmarkList, useBookmarks } from "./ReadingPlace";
+import OfflineCopy from "./OfflineCopy";
 
 type Tab = "contents" | "characters" | "relationships" | "world" | "notes" | "progress";
 
-export default function BookDetails({ novel, onEdit, onAddChapter, onEditCharacter, onReorderCharacters, onManageCategories, onEditRelation, onAddRelation, onDeleteNovel, onDeleteChapter, onOrganize, onFindReplace, menuItems, notes, feedHref, onEditWorld, onPublishMany, mentions, progress, busy = false }: {
+export default function BookDetails({ novel, onEdit, onAddChapter, onEditCharacter, onReorderCharacters, onManageCategories, onEditRelation, onAddRelation, onDeleteNovel, onDeleteChapter, onOrganize, onFindReplace, menuItems, notes, feedHref, onEditWorld, onPublishMany, mentions, progress, searchIndex, offline = false, busy = false }: {
+  /** Where the chapters' text can be loaded for searching it. */
+  searchIndex?: string;
+  /** Offer to keep the novel for offline reading (the static site). */
+  offline?: boolean;
   novel: BookView; onEdit?: () => void; onAddChapter?: () => void; busy?: boolean;
   onEditWorld?: (index: number | null) => void; onPublishMany?: () => void;
   /** Writing workspace only: which chapters mention each character and world entry. */
@@ -89,6 +95,7 @@ export default function BookDetails({ novel, onEdit, onAddChapter, onEditCharact
   const latest = novel.chapters.map((chapter, index) => ({ chapter, index })).filter(item => item.chapter.date)
     .sort((a, b) => Date.parse(b.chapter.date!) - Date.parse(a.chapter.date!) || b.index - a.index);
   const updated = latest[0]?.chapter.date;
+  const bookmarks = useBookmarks(novel.id);
   const resume = lastRead === null ? undefined : novel.chapters.find(chapter => chapter.number === lastRead);
   const start = resume ?? novel.chapters[0];
 
@@ -114,6 +121,7 @@ export default function BookDetails({ novel, onEdit, onAddChapter, onEditCharact
           </Link>}
           {onEdit && <button className="button" disabled={busy} onClick={onEdit}><Icon name="edit" size={15} />{t.edit_details}</button>}
           {feedHref && <a className="button subtle" href={feedHref} type="application/atom+xml" title={t.follow_feed_hint}><Icon name="feed" size={15} />{t.follow_feed}</a>}
+          {offline && novel.chapters.length > 0 && <OfflineCopy novelId={novel.id} chapters={novel.chapters.map(chapter => chapter.number)} />}
           {onDeleteNovel && <Menu label={t.more_actions}>{menuItems}<button className="danger" disabled={busy} onClick={onDeleteNovel}><Icon name="trash" size={15} />{t.delete_novel}</button></Menu>}
         </div>
       </div>
@@ -139,7 +147,11 @@ export default function BookDetails({ novel, onEdit, onAddChapter, onEditCharact
           <span className="chapter-ordinal">{index + 1}</span><span className="latest-title">{chapter.title}</span><time dateTime={chapter.date}>{isoDate(chapter.date!)}</time>
         </Link></li>)}</ol>
       </section>}
-      <ChapterBrowser novel={novel} lastRead={lastRead} busy={busy} onAddChapter={onAddChapter} onOrganize={onOrganize} onDeleteChapter={onDeleteChapter} onFindReplace={onFindReplace} onPublishMany={onPublishMany} />
+      {bookmarks.some(item => novel.chapters.some(chapter => chapter.number === item.chapter)) && <section className="latest-chapters bookmarks-section" aria-labelledby="bookmarks-heading">
+        <h2 id="bookmarks-heading" className="eyebrow">{t.bookmarks}</h2>
+        <BookmarkList novelId={novel.id} chapters={novel.chapters} bookmarks={bookmarks} />
+      </section>}
+      <ChapterBrowser searchIndex={searchIndex} novel={novel} lastRead={lastRead} busy={busy} onAddChapter={onAddChapter} onOrganize={onOrganize} onDeleteChapter={onDeleteChapter} onFindReplace={onFindReplace} onPublishMany={onPublishMany} />
     </section>
     {tabs.some(item => item.id === "characters") && <section id="panel-characters" className="book-panel" role="tabpanel" aria-labelledby="tab-characters" hidden={tab !== "characters"}>
       <CharacterSection characters={characters} categories={novel.characterCategories ?? []} relations={relations} busy={busy}

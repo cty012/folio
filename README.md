@@ -105,7 +105,21 @@ Exports are made on this computer and saved where your browser saves downloads; 
 
 ## Appearance
 
-The **Aa** button in the header sets the theme (follow the system, light, or dark) and the reading text size. It is available in both the writing workspace and static exports. These choices are stored in the browser, not in your content folder, so each reader and each device keeps its own.
+The **Aa** button in the header sets the theme (follow the system, light, or dark), the reading text size, the **Font** (serif or sans-serif), the **Line spacing** (compact, normal, or loose), and the **Page width** (narrow, medium, or wide). The text and the chapter editor both follow them. They are available in both the writing workspace and static exports. These choices are stored in the browser, not in your content folder, so each reader and each device keeps its own, and they apply before the page first appears.
+
+## Reading
+
+These work in both the writing workspace and the exported site, and are stored in the reader's browser only:
+
+- **Your place:** each chapter remembers where you stopped reading. Opening it again returns you there, with **Start from the beginning** offered for a few seconds. Places are kept by paragraph, so they survive changes to the text size, font or page width.
+- **Bookmarks:** the small dock at the bottom right of a chapter bookmarks the paragraph at the top of the screen; choose the button again to remove it. The list button beside it shows the novel's bookmarks with a short excerpt, and the novel page lists them above its contents. Following one opens the chapter at that paragraph.
+- **Search the text:** the search box above a novel's contents finds chapter titles as before, and now also searches the chapters' text, listing each chapter with its matches in context. Choosing a match opens the chapter at that passage and highlights it. In the writing workspace it searches the saved drafts; on the exported site, the published text, loaded the first time someone searches.
+
+On the exported site:
+
+- **Offline reading:** pages a reader opens are kept for reading without a connection. **Save for offline reading** on a novel's page saves every chapter at once; **Update** refreshes the copy after the site changes and **Remove** deletes it. Pages always come from the network first, so readers see the latest published text whenever they're online. Browsers allow this only on HTTPS sites (or on this computer).
+- **Install as an app:** the site has a web app manifest, so browsers can add it to the home screen or dock.
+- **Link previews:** shared links show the page's title and the start of its description or chapter text in chats and social networks.
 
 ## Build the static reader
 
@@ -131,7 +145,9 @@ Both are Atom feeds with a short excerpt of each chapter. The library footer and
 FOLIO_SITE_URL=https://stories.example.com npm run build:static
 ```
 
-Without `FOLIO_SITE_URL`, feed links are relative to the site, which some feed readers can't follow. Chapters published before Folio recorded dates have none, and publishing a revision doesn't add one, so they stay out of feeds instead of appearing as new. To date one now, unpublish it and publish it again.
+Without `FOLIO_SITE_URL`, feed links are relative to the site, which some feed readers can't follow. The same address completes link previews (their page address and image), `out/sitemap.xml` (every published page, for search engines) and the `Sitemap:` line in `out/robots.txt`; without it, previews show only titles and descriptions and the sitemap is empty.
+
+The export also contains `sw.js` (the offline reading service worker), `manifest.webmanifest`, and `novels/<id>/search.json`, the published text that the search box loads. Chapters published before Folio recorded dates have none, and publishing a revision doesn't add one, so they stay out of feeds instead of appearing as new. To date one now, unpublish it and publish it again.
 
 `npm run dev` aliases `dev:cms`, `npm run build` aliases `build:static`, and `npm start` aliases `start:cms`. The build mode is controlled by `FOLIO_MODE=cms|static`; the scripts set it for you. Development, CMS production, and static builds use separate Next.js output directories.
 
@@ -415,9 +431,9 @@ npm test
 npm run test:integration
 ```
 
-Unit tests cover saving, reopening, publication snapshots and dates, external edit conflicts, version history, restoring chapters and novels, history cleanup, notes, find and replace, text comparison, batch publishing, world entries and mentions, writing goals, autosave, importing text and Word files, EPUB and Word export, interrupted transaction recovery, path checks, legacy compatibility, and Markdown sanitization. Integration tests use a temporary library, build and run the production CMS, exercise the complete two-chapter workflow, then build a static export and scan all exported bytes for private content and CMS code. They check direct chapter URLs and absent CMS/draft routes, then rebuild `out/` using the repository’s demo library. Your manuscripts are not modified by these tests.
+Unit tests cover saving, reopening, publication snapshots and dates, external edit conflicts, version history, restoring chapters and novels, history cleanup, notes, find and replace, text comparison, batch publishing, world entries and mentions, writing goals, autosave, importing text and Word files, EPUB and Word export, search text, link previews, the service worker, interrupted transaction recovery, path checks, legacy compatibility, and Markdown sanitization. Integration tests use a temporary library, build and run the production CMS, exercise the complete two-chapter workflow, then build a static export and scan all exported bytes for private content and CMS code. They check direct chapter URLs and absent CMS/draft routes, then rebuild `out/` using the repository’s demo library. Your manuscripts are not modified by these tests.
 
-Static routes use `*.public.tsx`, and the feeds `*.public.ts`. The CMS route tree uses `*.cms.tsx` / `*.cms.ts`, including the editing controls composed into the shared library, novel, and chapter views; `pageExtensions` selects exactly one tree at build time. Shared components and the content service remain ordinary TypeScript files.
+Static routes use `*.public.tsx`, and generated files (feeds, search text, sitemap, service worker) `*.public.ts`. The CMS route tree uses `*.cms.tsx` / `*.cms.ts`, including the editing controls composed into the shared library, novel, and chapter views; `pageExtensions` selects exactly one tree at build time. Shared components and the content service remain ordinary TypeScript files.
 
 
 ## Genres

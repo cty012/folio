@@ -4,11 +4,19 @@ import { appearanceScript } from "@/lib/appearance";
 import { Labels } from "@/components/Labels";
 import { FolioMark } from "@/components/FolioMark";
 import Appearance from "@/components/Appearance";
+import OfflineSupport from "@/components/OfflineSupport";
+import { siteUrl } from "@/lib/feed";
 import "katex/dist/katex.min.css";
 import "./globals.css";
+const site = process.env.FOLIO_MODE === "cms" ? "" : siteUrl();
+const exported = process.env.FOLIO_MODE !== "cms";
 export const metadata: Metadata = {
   title: "Folio",
   description: "A personal library of stories",
+  // Link previews and feeds need full addresses, which only the exported site knows.
+  ...(site ? { metadataBase: new URL(site) } : {}),
+  openGraph: { siteName: "Folio", type: "website", title: "Folio", description: "A personal library of stories" },
+  twitter: { card: "summary" },
   icons: {
     icon: [
       { url: "/favicon.ico", sizes: "16x16 32x32 48x48", type: "image/x-icon" },
@@ -23,7 +31,11 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
   return <html lang={getLanguage()} suppressHydrationWarning>
     <head>
       <script dangerouslySetInnerHTML={{ __html: appearanceScript }} />
-      {process.env.FOLIO_MODE !== "cms" && <link rel="alternate" type="application/atom+xml" title="Folio" href="/feed.xml" />}
+      {exported && <>
+        <link rel="alternate" type="application/atom+xml" title="Folio" href="/feed.xml" />
+        <link rel="manifest" href="/manifest.webmanifest" />
+        <meta name="theme-color" content="#263d39" />
+      </>}
     </head>
     <body><Labels value={dictionary}>
       <a className="skip-link" href="#page-content">{dictionary.reading}</a>
@@ -34,6 +46,7 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
         <Appearance />
       </div></header>
       <div id="page-content">{children}</div>
+      {exported && <OfflineSupport />}
     </Labels></body>
   </html>;
 }

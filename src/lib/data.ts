@@ -73,3 +73,18 @@ export function feedDocument(id?: string): string {
     entries,
   });
 }
+
+/** Each published chapter's readable text, for searching a novel in the reader. */
+export function searchDocument(id: string) {
+  const novel = readNovel(id);
+  if (!novel || novel.publication !== "published") return { chapters: [] };
+  return { chapters: novel.chapters.filter(chapter => chapter.published).map(chapter => ({
+    number: chapter.number, title: chapter.published!.title, text: plainText(readMarkdown(id, chapter.published!.contentFile)),
+  })) };
+}
+
+/** The start of a published chapter's text, for link previews. */
+export function chapterExcerpt(id: string, number: number) {
+  const chapter = readNovel(id)?.chapters.find(item => item.number === number);
+  return chapter?.published ? excerpt(plainText(readMarkdown(id, chapter.published.contentFile)), 160) : "";
+}

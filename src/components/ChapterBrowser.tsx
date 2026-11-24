@@ -6,14 +6,17 @@ import { contentsSections, type ContentsSection } from "@/lib/contents";
 import { Icon } from "./Icons";
 import { useLabels } from "./Labels";
 import WordCount from "./WordCount";
+import TextSearch from "./TextSearch";
 
 /**
  * The novel's contents, one volume (or run of chapters) at a time. A rail lists the volumes,
  * the panel shows the chosen one as a compact grid, and the search box finds any chapter by
  * title or number across the whole novel.
  */
-export default function ChapterBrowser({ novel, lastRead, onAddChapter, onOrganize, onDeleteChapter, onFindReplace, onPublishMany, busy = false }: {
+export default function ChapterBrowser({ novel, lastRead, onAddChapter, onOrganize, onDeleteChapter, onFindReplace, onPublishMany, searchIndex, busy = false }: {
   novel: BookView; lastRead: number | null;
+  /** Where the chapters' text can be loaded for searching it. */
+  searchIndex?: string;
   onAddChapter?: () => void; onOrganize?: () => void; onDeleteChapter?: (number: number) => void; onFindReplace?: () => void; onPublishMany?: () => void; busy?: boolean;
 }) {
   const t = useLabels();
@@ -71,8 +74,8 @@ export default function ChapterBrowser({ novel, lastRead, onAddChapter, onOrgani
 
   const tools = (novel.chapters.length > 0 || onAddChapter) && <div className="contents-toolbar">
     {novel.chapters.length > 1 && <label className="search-field contents-search">
-      <Icon name="search" size={16} /><span className="sr-only">{t.find_chapter}</span>
-      <input type="search" value={query} placeholder={t.find_chapter} onChange={event => setQuery(event.target.value)} />
+      <Icon name="search" size={16} /><span className="sr-only">{searchIndex ? t.search_novel : t.find_chapter}</span>
+      <input type="search" value={query} placeholder={searchIndex ? t.search_novel : t.find_chapter} onChange={event => setQuery(event.target.value)} />
     </label>}
     {(onOrganize || onAddChapter) && <div className="section-actions">
       {onPublishMany && novel.chapters.some(chapter => chapter.state !== "published") && <button className="button" disabled={busy} onClick={onPublishMany}><Icon name="check" size={15} />{t.publish_many}</button>}
@@ -87,7 +90,8 @@ export default function ChapterBrowser({ novel, lastRead, onAddChapter, onOrgani
     {tools}
     {search ? <div className="contents-results">
       {results.length ? <ol className="chapter-grid" aria-label={t.find_chapter}>{results.map(chapter => cell(chapter.number, true))}</ol>
-        : <p className="panel-empty">{t.no_matching_chapters}</p>}
+        : !searchIndex && <p className="panel-empty">{t.no_matching_chapters}</p>}
+      {searchIndex && <TextSearch novelId={novel.id} url={searchIndex} query={query} chapters={novel.chapters} />}
     </div> : <div className={sections.length > 1 ? "contents-layout" : "contents-layout single"}>
       {sections.length > 1 && <nav className="volume-rail" aria-label={t.volumes} ref={rail}>
         <ol>{sections.map(section => <li key={section.key}>

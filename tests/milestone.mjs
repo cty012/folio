@@ -142,6 +142,9 @@ try {
   assert.ok(trash.some(item => item.title === 'DELETED_NOVEL_TITLE'));
   await post({action:'purgeTrash',trashIds:['../novels']},400);
   assert.equal((await fetch(`${base}/feed.xml`)).status,404,'Feeds are static-only');
+  const draftIndex = await (await fetch(`${base}/api/cms/?id=${novel.id}&searchIndex=1`)).json();
+  assert.ok(draftIndex.chapters.some(chapter => chapter.text.includes('PRIVATE_CHAPTER_BODY')),'The writing workspace searches drafts');
+  for (const file of ['sw.js','manifest.webmanifest','sitemap.xml','robots.txt']) assert.equal((await fetch(`${base}/${file}`)).status,404,`${file} is static-only`);
   await post({action:'autosave',id:novel.id,number:1,title:'PRIVATE_AUTOSAVE_TITLE',markdown:'PRIVATE_AUTOSAVE_TEXT'});
   await post({action:'setGoals',id:novel.id,daily:500,target:90000});
   const epubResponse = await fetch(`${base}/api/cms/?id=${novel.id}&export=epub&source=published`);
@@ -227,6 +230,16 @@ try {
   assert.match(siteFeedXml,new RegExp(`href="/novels/${novel.id}/chapter-1/"`));
   assert.match(siteFeedXml,/<summary>PUBLISHED_SENTINEL/);
   assert.equal((await fetch(`${staticBase}/novels/${novel.id}/feed.xml`)).status,200);
+  const searchIndex = await (await fetch(`${staticBase}/novels/${novel.id}/search.json`)).json();
+  assert.deepEqual(searchIndex.chapters.map(chapter => chapter.number),[1]);
+  assert.match(searchIndex.chapters[0].text,/PUBLISHED_SENTINEL/);
+  const worker = await fetch(`${staticBase}/sw.js`);
+  assert.equal(worker.status,200);
+  assert.match(await worker.text(),/folio-pages/);
+  assert.equal((await (await fetch(`${staticBase}/manifest.webmanifest`)).json()).name,'Folio');
+  assert.match(await (await fetch(`${staticBase}/robots.txt`)).text(),/User-agent/);
+  assert.match(staticHtml,/<meta property="og:title"/);
+  assert.match(staticDetails,/rel="manifest"/);
   assert.match(staticDetails,new RegExp(`href="/novels/${novel.id}/feed.xml"`));
   assert.ok(!staticDetails.includes('>'+labels.notes+'<'),'The notes tab is CMS-only');
   assert.match(staticDetails,/PUBLIC_WORLD_NAME/);

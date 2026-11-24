@@ -2,6 +2,7 @@ import { ContentError, listNovels, mutateContent, workspaceNovel, listGenres, mu
   deletedChapters, historyUsage, cleanHistory, listTrash, restoreNovel, purgeTrash, saveNotes, setGoals, autosaveChapter, discardAutosave } from "@/lib/content-store";
 import { renderMarkdown } from "@/lib/markdown";
 import { exportNovel } from "@/lib/export";
+import { plainText } from "@/lib/word-count";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -40,6 +41,11 @@ export async function GET(request: Request) {
       const file = await exportNovel(id, params.get("export")!, params.get("source") === "published" ? "published" : "draft");
       return new Response(new Uint8Array(file.data), { headers: { "Content-Type": file.type, "Cache-Control": "no-store",
         "Content-Disposition": `attachment; filename="${file.name.replace(/[^\x20-\x7e]|["\\]/g, "_")}"; filename*=UTF-8''${encodeURIComponent(file.name)}` } });
+    }
+    if (id && params.has("searchIndex")) {
+      // The writing workspace searches the saved drafts.
+      const novel = workspaceNovel(id);
+      return Response.json({ chapters: novel.chapters.map(chapter => ({ number: chapter.number, title: chapter.title, text: plainText(chapter.markdown) })) }, { headers: { "Cache-Control": "no-store" } });
     }
     if (id && params.has("history")) return Response.json(chapterHistory(id, chapter), { headers: { "Cache-Control": "no-store" } });
     if (id && params.has("deleted")) return Response.json(deletedChapters(id), { headers: { "Cache-Control": "no-store" } });

@@ -59,7 +59,7 @@ export default function NovelManager({ initialNovel, genres, notes }: { initialN
   </>;
   return <>
     {error && !dialog && <p className="page-width feedback error" role="alert">{error}</p>}
-    <BookDetails novel={bookView(novel)} busy={busy} menuItems={menuItems} onFindReplace={() => setDialog("findReplace")}
+    <BookDetails novel={bookView(novel)} busy={busy} menuItems={menuItems} searchIndex={`/api/cms/?id=${encodeURIComponent(novel.id)}&searchIndex=1`} onFindReplace={() => setDialog("findReplace")}
       notes={<NovelNotesPanel novel={novel} initial={notes} />}
       progress={<ProgressPanel novelId={novel.id} progress={novel.progress} length={length} onChanged={progress => setNovel(current => ({ ...current, progress }))} />}
       onEditWorld={index => { setWorldIndex(index); setDialog("world"); }} onPublishMany={() => setDialog("publish")}

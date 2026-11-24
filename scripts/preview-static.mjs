@@ -4,7 +4,7 @@ import path from 'node:path';
 
 const root = path.resolve('out');
 if (!fs.existsSync(path.join(root, 'index.html'))) throw new Error('Run npm run build:static first.');
-const types = { '.html':'text/html; charset=utf-8', '.js':'text/javascript', '.css':'text/css', '.json':'application/json', '.txt':'text/plain', '.png':'image/png', '.ico':'image/x-icon', '.woff2':'font/woff2', '.xml':'application/atom+xml; charset=utf-8', '.svg':'image/svg+xml' };
+const types = { '.html':'text/html; charset=utf-8', '.js':'text/javascript', '.css':'text/css', '.json':'application/json', '.txt':'text/plain', '.png':'image/png', '.ico':'image/x-icon', '.woff2':'font/woff2', '.xml':'application/atom+xml; charset=utf-8', '.svg':'image/svg+xml', '.webmanifest':'application/manifest+json' };
 http.createServer((req, res) => {
   try {
     let file = path.resolve(root, '.' + decodeURIComponent(new URL(req.url, 'http://localhost').pathname));
