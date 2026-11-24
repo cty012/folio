@@ -7,10 +7,11 @@ import { useLabels } from "../Labels";
 import Modal from "./Modal";
 import NovelForm from "./NovelForm";
 import { api } from "./api";
+import { TrashDialog } from "./HistoryDialogs";
 
 export default function LibraryManager({ novels, genres }: { novels: BookView[]; genres: GenreState }) {
   const router = useRouter(); const t = useLabels();
-  const [dialog, setDialog] = useState<"novel" | "genre" | null>(null);
+  const [dialog, setDialog] = useState<"novel" | "genre" | "trash" | null>(null);
   const [editing, setEditing] = useState<WorkspaceNovel>();
   const [genreId, setGenreId] = useState<string>();
   const [busy, setBusy] = useState(false); const [error, setError] = useState("");
@@ -25,7 +26,9 @@ export default function LibraryManager({ novels, genres }: { novels: BookView[];
       onAdd={() => { setEditing(undefined); setError(""); setDialog("novel"); }}
       onEdit={id => { if (!busy) run(async () => { const novel = await api<WorkspaceNovel>(`/api/cms/?id=${encodeURIComponent(id)}`); setEditing(novel); setDialog("novel"); }); }}
       onAddGenre={() => { setGenreId(undefined); setError(""); setDialog("genre"); }}
-      onRenameGenre={id => { setGenreId(id); setError(""); setDialog("genre"); }} />
+      onRenameGenre={id => { setGenreId(id); setError(""); setDialog("genre"); }}
+      onOpenTrash={() => { setError(""); setDialog("trash"); }} />
+    {dialog === "trash" && <TrashDialog onClose={close} onRestored={() => router.refresh()} />}
     {dialog === "novel" && <Modal title={editing ? t.edit_details : t.new_novel} onClose={close} busy={busy}>
       {error && <p className="feedback error" role="alert">{error}</p>}
       <NovelForm novel={editing} genres={genres} busy={busy} onCancel={close} onSubmit={fields => run(async () => {

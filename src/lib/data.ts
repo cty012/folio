@@ -1,8 +1,9 @@
 import type { Novel } from "./definitions";
-import { listNovels, readNovel, readMarkdown } from "./content-store";
-import { renderMarkdown } from "./markdown";
-import { countWords } from "./word-count";
-import { contentsOf, filterContents } from "./contents";
+import { listNovels, readNovel, readMarkdown } from "./content-store.ts";
+import { renderMarkdown } from "./markdown.ts";
+import { countWords, plainText } from "./word-count.ts";
+import { atomFeed, excerpt, FEED_LIMIT, type FeedEntry } from "./feed.ts";
+import { contentsOf, filterContents } from "./contents.ts";
 
 // Only this public projection reaches reader pages and their serialized props.
 function publicNovel(novel: ReturnType<typeof listNovels>[number]): Novel {
@@ -16,6 +17,7 @@ function publicNovel(novel: ReturnType<typeof listNovels>[number]): Novel {
     chapters: novel.chapters.filter(chapter => chapter.published).map(chapter => ({
       number: chapter.number, title: chapter.published!.title,
       wordCount: countWords(readMarkdown(novel.id, chapter.published!.contentFile)),
+      ...(chapter.published!.date ? { date: chapter.published!.date } : {}),
     })),
   };
 }
@@ -42,3 +44,30 @@ export async function getChapter(id: string, number: number) {
 
 // Reserved (not a valid novel ID): Next 15 rejects empty static parameter lists.
 export const EMPTY_EXPORT_ID = "_folio-empty";
+
+/** The site-wide feed, or one novel's: the most recently published chapters, newest first. */
+export function feedDocument(id?: string): string {
+  const stored = listNovels().filter(novel => novel.publication === "published" && (id === undefined || novel.id === id));
+  const entries: FeedEntry[] = stored.flatMap(novel => {
+    const titled = publicNovel(novel), position = new Map(titled.chapters.map((chapter, index) => [chapter.number, index + 1]));
+    // Chapters published before Folio recorded dates have none, and stay out of feeds.
+    return novel.chapters.filter(chapter => chapter.published?.date).map(chapter => ({
+      id: `urn:folio:${novel.id}:chapter-${chapter.number}`,
+      title: id ? chapter.published!.title : `${novel.title} · ${chapter.published!.title}`,
+      link: `/novels/${novel.id}/chapter-${chapter.number}/`,
+      published: chapter.published!.date!, author: novel.author, category: novel.genre,
+      summary: excerpt(plainText(readMarkdown(novel.id, chapter.published!.contentFile))),
+      order: position.get(chapter.number) ?? 0,
+    }));
+  }).sort((a, b) => Date.parse(b.published) - Date.parse(a.published) || b.order - a.order).slice(0, FEED_LIMIT);
+  const novel = id === undefined ? undefined : stored[0];
+  return atomFeed({
+    id: novel ? `urn:folio:${novel.id}` : "urn:folio:library",
+    title: novel ? novel.title : "Folio",
+    subtitle: novel ? novel.description.slice(0, 500) || undefined : undefined,
+    path: novel ? `/novels/${novel.id}/feed.xml` : "/feed.xml",
+    // Without dated chapters, a feed is as new as the most recently added novel in it.
+    updated: entries[0]?.published ?? `${stored.map(item => item.date).sort().at(-1) ?? "1970-01-01"}T00:00:00Z`,
+    entries,
+  });
+}

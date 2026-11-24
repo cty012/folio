@@ -15,5 +15,5 @@ export default async function NovelPage({ params }: { params: Promise<{ id: stri
   if (id === EMPTY_EXPORT_ID) notFound();
   const novel = getNovelById(id);
   if (!novel) notFound();
-  return <BookDetails novel={novel} />;
+  return <BookDetails novel={novel} feedHref={`/novels/${novel.id}/feed.xml`} />;
 }

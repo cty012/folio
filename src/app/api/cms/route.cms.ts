@@ -1,4 +1,5 @@
-import { ContentError, listNovels, mutateContent, workspaceNovel, listGenres, mutateGenres, deleteNovel } from "@/lib/content-store";
+import { ContentError, listNovels, mutateContent, workspaceNovel, listGenres, mutateGenres, deleteNovel, chapterHistory, readVersion,
+  deletedChapters, historyUsage, cleanHistory, listTrash, restoreNovel, purgeTrash, saveNotes } from "@/lib/content-store";
 import { renderMarkdown } from "@/lib/markdown";
 
 export const runtime = "nodejs";
@@ -27,7 +28,16 @@ export async function GET(request: Request) {
     authorize(request);
     const params = new URL(request.url).searchParams;
     if (params.has("genres")) return Response.json(listGenres(), { headers: { "Cache-Control": "no-store" } });
+    if (params.has("trash")) return Response.json(listTrash(), { headers: { "Cache-Control": "no-store" } });
     const id = params.get("id");
+    const chapter = Number(params.get("chapter"));
+    if (id && params.has("version")) {
+      const markdown = readVersion(id, chapter, params.get("version")!);
+      return Response.json({ markdown, html: await renderMarkdown(markdown) }, { headers: { "Cache-Control": "no-store" } });
+    }
+    if (id && params.has("history")) return Response.json(chapterHistory(id, chapter), { headers: { "Cache-Control": "no-store" } });
+    if (id && params.has("deleted")) return Response.json(deletedChapters(id), { headers: { "Cache-Control": "no-store" } });
+    if (id && params.has("storage")) return Response.json(historyUsage(id), { headers: { "Cache-Control": "no-store" } });
     return Response.json(id ? workspaceNovel(id) : listNovels().map(novel => ({
       id: novel.id, title: novel.title, author: novel.author,
       publication: novel.publication, chapterCount: novel.chapters.length,
@@ -57,8 +67,10 @@ export async function POST(request: Request) {
       if (typeof input.markdown !== "string" || input.markdown.length > 2_000_000) throw new ContentError("Invalid chapter content.");
       return Response.json({ html: await renderMarkdown(input.markdown) }, { headers: { "Cache-Control": "no-store" } });
     }
-    const result = input.action === "deleteNovel" ? deleteNovel(input)
-      : input.action === "createGenre" || input.action === "renameGenre" ? mutateGenres(input) : mutateContent(input);
+    const actions: Record<string, (input: Record<string, unknown>) => unknown> = {
+      deleteNovel, createGenre: mutateGenres, renameGenre: mutateGenres, cleanHistory, restoreNovel, purgeTrash, saveNotes,
+    };
+    const result = (Object.hasOwn(actions, input.action) ? actions[input.action] : mutateContent)(input);
     return Response.json(result, { headers: { "Cache-Control": "no-store" } });
   } catch (error) { console.error(error); return failure(error); }
 }

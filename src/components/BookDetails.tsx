@@ -12,11 +12,19 @@ import { useLabels } from "./Labels";
 import RelationGraph from "./RelationGraph";
 import WordCount from "./WordCount";
 import Menu from "./cms/Menu";
+import { isoDate } from "@/lib/format";
 
-type Tab = "contents" | "characters" | "relationships";
+type Tab = "contents" | "characters" | "relationships" | "notes";
 
-export default function BookDetails({ novel, onEdit, onAddChapter, onEditCharacter, onReorderCharacters, onManageCategories, onEditRelation, onAddRelation, onDeleteNovel, onDeleteChapter, onOrganize, busy = false }: {
+export default function BookDetails({ novel, onEdit, onAddChapter, onEditCharacter, onReorderCharacters, onManageCategories, onEditRelation, onAddRelation, onDeleteNovel, onDeleteChapter, onOrganize, onFindReplace, menuItems, notes, feedHref, busy = false }: {
   novel: BookView; onEdit?: () => void; onAddChapter?: () => void; busy?: boolean;
+  onFindReplace?: () => void;
+  /** Extra entries for the novel's ⋯ menu, before Delete novel. */
+  menuItems?: React.ReactNode;
+  /** The writer's private notes tab. */
+  notes?: React.ReactNode;
+  /** The novel's Atom feed, in the static export. */
+  feedHref?: string;
   onEditCharacter?: (index: number | null) => void; onReorderCharacters?: (characters: NovelCharacter[]) => void;
   onManageCategories?: () => void;
   onAddRelation?: (from?: string) => void; onEditRelation?: (index: number) => void;
@@ -31,6 +39,7 @@ export default function BookDetails({ novel, onEdit, onAddChapter, onEditCharact
     { id: "contents", label: t.contents, count: novel.chapters.length },
     ...(characters.length || editing ? [{ id: "characters" as const, label: t.characters_tab, count: characters.length }] : []),
     ...(relations.length || editing ? [{ id: "relationships" as const, label: t.relationships, count: relations.length }] : []),
+    ...(notes ? [{ id: "notes" as const, label: t.notes, count: -1 }] : []),
   ];
   const [tab, setTab] = useState<Tab>("contents");
   const [focus, setFocus] = useState<string | null>(null);
@@ -67,6 +76,10 @@ export default function BookDetails({ novel, onEdit, onAddChapter, onEditCharact
   function showRelations(id: string) { setFocus(id); choose("relationships"); }
 
   const total = novel.chapters.reduce((sum, chapter) => sum + (chapter.wordCount ?? 0), 0);
+  // Most recently published first; chapters published on the same moment keep reading order.
+  const latest = novel.chapters.map((chapter, index) => ({ chapter, index })).filter(item => item.chapter.date)
+    .sort((a, b) => Date.parse(b.chapter.date!) - Date.parse(a.chapter.date!) || b.index - a.index);
+  const updated = latest[0]?.chapter.date;
   const resume = lastRead === null ? undefined : novel.chapters.find(chapter => chapter.number === lastRead);
   const start = resume ?? novel.chapters[0];
 
@@ -82,6 +95,7 @@ export default function BookDetails({ novel, onEdit, onAddChapter, onEditCharact
           <div><dt>{t.status}</dt><dd><span className={`status-dot ${novel.status}`}>{t[novel.status]}</span></dd></div>
           <div><dt>{t.contents}</dt><dd>{novel.chapters.length} {t.chapters}</dd></div>
           <div><dt>{t.length}</dt><dd><WordCount count={total} /></dd></div>
+          {updated && <div><dt>{t.updated}</dt><dd><time dateTime={updated}>{isoDate(updated)}</time></dd></div>}
           <div><dt>{t.date_added}</dt><dd>{novel.date}</dd></div>
         </dl>
         {novel.description && <Clamp className="book-description" text={novel.description} />}
@@ -90,7 +104,8 @@ export default function BookDetails({ novel, onEdit, onAddChapter, onEditCharact
             <Icon name="book" size={17} /><span className="button-label">{resume ? t.continue_reading : t.begin_reading}</span>{resume && <span className="resume-title">{resume.title}</span>}
           </Link>}
           {onEdit && <button className="button" disabled={busy} onClick={onEdit}><Icon name="edit" size={15} />{t.edit_details}</button>}
-          {onDeleteNovel && <Menu label={t.more_actions}><button className="danger" disabled={busy} onClick={onDeleteNovel}><Icon name="trash" size={15} />{t.delete_novel}</button></Menu>}
+          {feedHref && <a className="button subtle" href={feedHref} type="application/atom+xml" title={t.follow_feed_hint}><Icon name="feed" size={15} />{t.follow_feed}</a>}
+          {onDeleteNovel && <Menu label={t.more_actions}>{menuItems}<button className="danger" disabled={busy} onClick={onDeleteNovel}><Icon name="trash" size={15} />{t.delete_novel}</button></Menu>}
         </div>
       </div>
     </header>
@@ -104,18 +119,25 @@ export default function BookDetails({ novel, onEdit, onAddChapter, onEditCharact
       document.getElementById(`tab-${next}`)?.focus();
     }}>
       {tabs.map(item => <button key={item.id} id={`tab-${item.id}`} role="tab" aria-selected={tab === item.id} aria-controls={`panel-${item.id}`} tabIndex={tab === item.id ? 0 : -1} onClick={() => choose(item.id)}>
-        {item.label}<small>{item.count}</small>
+        {item.label}{item.count >= 0 && <small>{item.count}</small>}
       </button>)}
     </div> : <div className="book-tabs"><h2 className="book-tabs-single">{t.table_of_contents}<small>{novel.chapters.length}</small></h2></div>}
 
     <section id="panel-contents" className="book-panel" role={tabs.length > 1 ? "tabpanel" : undefined} aria-labelledby={tabs.length > 1 ? "tab-contents" : undefined} hidden={tab !== "contents"}>
-      <ChapterBrowser novel={novel} lastRead={lastRead} busy={busy} onAddChapter={onAddChapter} onOrganize={onOrganize} onDeleteChapter={onDeleteChapter} />
+      {latest.length > 0 && novel.chapters.length > 5 && <section className="latest-chapters" aria-labelledby="latest-heading">
+        <h2 id="latest-heading" className="eyebrow">{t.latest_chapters}</h2>
+        <ol>{latest.slice(0, 3).map(({ chapter, index }) => <li key={chapter.number}><Link href={`/novels/${novel.id}/chapter-${chapter.number}/`}>
+          <span className="chapter-ordinal">{index + 1}</span><span className="latest-title">{chapter.title}</span><time dateTime={chapter.date}>{isoDate(chapter.date!)}</time>
+        </Link></li>)}</ol>
+      </section>}
+      <ChapterBrowser novel={novel} lastRead={lastRead} busy={busy} onAddChapter={onAddChapter} onOrganize={onOrganize} onDeleteChapter={onDeleteChapter} onFindReplace={onFindReplace} />
     </section>
     {tabs.some(item => item.id === "characters") && <section id="panel-characters" className="book-panel" role="tabpanel" aria-labelledby="tab-characters" hidden={tab !== "characters"}>
       <CharacterSection characters={characters} categories={novel.characterCategories ?? []} relations={relations} busy={busy}
         onEdit={onEditCharacter} onReorder={onReorderCharacters} onManageCategories={onManageCategories}
         onShowRelations={tabs.some(item => item.id === "relationships") ? showRelations : undefined} />
     </section>}
+    {notes && <section id="panel-notes" className="book-panel" role="tabpanel" aria-labelledby="tab-notes" hidden={tab !== "notes"}>{notes}</section>}
     {tabs.some(item => item.id === "relationships") && <section id="panel-relationships" className="book-panel" role="tabpanel" aria-labelledby="tab-relationships" hidden={tab !== "relationships"}>
       <RelationGraph characters={characters} categories={novel.characterCategories ?? []} relations={relations} focus={focus} onFocus={setFocus}
         onAdd={onAddRelation} onEdit={onEditRelation} busy={busy} />

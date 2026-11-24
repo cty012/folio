@@ -3,7 +3,9 @@ import path from "node:path";
 import { createHash, randomUUID } from "node:crypto";
 import { countWords, countingRules } from "./word-count.ts";
 import { chapterOrder, contentsOf, filterContents } from "./contents.ts";
-import type { ContentsEntry } from "./definitions.ts";
+import { chapterVersions, deletedChapters as findDeleted, entriesToKeep, restoredPosition, MERGE_SAVES_MS, type HistoryChange, type HistoryChapter, type HistoryEntry } from "./history.ts";
+import { MAX_REPLACE, replaceAll, searchPattern } from "./search.ts";
+import type { ContentsEntry, ChapterVersion, DeletedChapter, HistoryUsage, TrashedNovel, NovelNotes, ChapterNotes } from "./definitions.ts";
 import type { StoredNovel, WorkspaceNovel, GenreState, NovelCharacter, CharacterRelation } from "./definitions.ts";
 
 export class ContentError extends Error {
@@ -47,6 +49,20 @@ function contentFile(value: unknown): string {
   if (typeof value !== "string" || !/^(chapter-[1-9]\d*\.md|revisions\/[a-f0-9-]+\.md)$/.test(value))
     throw new ContentError("Invalid chapter file reference.");
   return value;
+}
+
+/** An optional ISO 8601 publication time, kept only when present. */
+function publicationDate(value: unknown): { date?: string } {
+  if (value === undefined) return {};
+  if (typeof value !== "string" || value.length > 40 || Number.isNaN(Date.parse(value))) throw new ContentError("Invalid publication date.");
+  return { date: value };
+}
+
+/** Now, as an ISO 8601 time in this computer's time zone, so its date part is the writer's local date. */
+export function localTimestamp(date = new Date()) {
+  const offset = -date.getTimezoneOffset(), sign = offset >= 0 ? "+" : "-", minutes = Math.abs(offset);
+  const local = new Date(date.getTime() + offset * 60_000).toISOString().slice(0, 19);
+  return `${local}${sign}${String(Math.floor(minutes / 60)).padStart(2, "0")}:${String(minutes % 60).padStart(2, "0")}`;
 }
 
 function record(value: unknown): Record<string, unknown> {
@@ -153,6 +169,7 @@ function normalize(value: unknown, id: string): StoredNovel {
       : chapter.published === null ? null : {
         title: text(record(chapter.published).title, "Published chapter title"),
         contentFile: contentFile(record(chapter.published).contentFile),
+        ...publicationDate(record(chapter.published).date),
       };
     return { number, title, contentFile: file, published };
   });
@@ -229,11 +246,13 @@ function remember<V>(map: Map<string, V>, key: string, value: V, limit: number) 
 
 // Next loads separate copies of this module for pages and for the API within one server process.
 // Keep the caches on the process instead, so opening a chapter also prepares its first save.
-type Caches = { rules: string; wordCounts: Map<string, number>; verifiedSnapshots: Map<string, string> };
+// historyFiles: parsed history entries by path. History files never change once written.
+type Caches = { rules: string; wordCounts: Map<string, number>; verifiedSnapshots: Map<string, string>; historyFiles: Map<string, HistoryEntry> };
 const shared = globalThis as typeof globalThis & { folioContentCaches?: Caches };
 const rules = countingRules();
-if (shared.folioContentCaches?.rules !== rules) shared.folioContentCaches = { rules, wordCounts: new Map(), verifiedSnapshots: new Map() };
-const { wordCounts, verifiedSnapshots } = shared.folioContentCaches;
+if (shared.folioContentCaches?.rules !== rules || !shared.folioContentCaches.historyFiles)
+  shared.folioContentCaches = { rules, wordCounts: new Map(), verifiedSnapshots: new Map(), historyFiles: new Map() };
+const { wordCounts, verifiedSnapshots, historyFiles } = shared.folioContentCaches;
 
 // Counting words parses Markdown, which dominated every load; reuse a count until the text changes.
 function wordCount(text: Text) {
@@ -316,15 +335,17 @@ function recoverPending(id: string) {
 }
 
 /** Writes `novel` and its draft files, first recording `previous` (as loaded under the write lock) in history. */
-function commit(novel: StoredNovel, writes: DraftWrite[] = [], previous?: LoadedNovel) {
-  if (previous) {
-    const old = structuredClone(previous.novel);
+function commit(novel: StoredNovel, writes: DraftWrite[] = [], previous?: LoadedNovel, change?: HistoryChange) {
+  if (previous && !mergesWithLastSave(novel.id, change)) {
+    const old: StoredNovel & { change?: HistoryChange } = structuredClone(previous.novel);
     // History points to immutable plain-text content, never mutable draft files.
     old.chapters.forEach((chapter, index) => {
       const { draft, published } = previous.texts[index];
       chapter.contentFile = snapshot(novel.id, draft.markdown, draft.digest);
       if (chapter.published && published) chapter.published.contentFile = snapshot(novel.id, published.markdown, published.digest);
     });
+    // Notes which edit replaced this state, so quick repeated saves can share one entry.
+    if (change) old.change = change;
     const history = safePath("novels", novel.id, "history");
     fs.mkdirSync(history, { recursive: true });
     atomicWrite(path.join(history, `${Date.now()}-${randomUUID()}.json`), JSON.stringify(old, null, 2) + "\n");
@@ -334,18 +355,44 @@ function commit(novel: StoredNovel, writes: DraftWrite[] = [], previous?: Loaded
   finishPending(novel.id);
 }
 
+/**
+ * A save of the chapter whose save opened the newest history entry, within a few minutes of it, adds
+ * no entry of its own: that entry already holds the text from before this run of saves.
+ */
+function mergesWithLastSave(id: string, change?: HistoryChange) {
+  if (change?.action !== "saveChapter") return false;
+  const newest = newestHistoryEntry(id);
+  return !!newest && Date.now() - newest.time < MERGE_SAVES_MS
+    && newest.change?.action === "saveChapter" && newest.change.number === change.number;
+}
+
 export type Mutation = Record<string, unknown>;
+
+/** Runs `work` holding the novel's write lock, which every change to its folder takes. */
+function withNovelLock<T>(id: string, work: (release: (moved: string) => void) => T): T {
+  let lock = safePath("novels", id, ".write-lock");
+  try { fs.mkdirSync(lock); }
+  catch (error) {
+    if ((error as NodeJS.ErrnoException).code === "EEXIST")
+      throw new ContentError("This novel is being saved. Retry shortly. If Folio stopped during a save, see the recovery instructions in README.", 409);
+    throw error;
+  }
+  // A novel moved while locked releases the lock at its new location.
+  try { return work(folder => { lock = path.join(folder, ".write-lock"); }); }
+  finally { fs.rmdirSync(lock); }
+}
+
+function syncDirectories(...directories: string[]) {
+  for (const directory of directories) {
+    const descriptor = fs.openSync(directory, "r");
+    try { fs.fsyncSync(descriptor); } finally { fs.closeSync(descriptor); }
+  }
+}
 
 export function deleteNovel(input: Mutation): { deleted: true; id: string } {
   const id = identifier(input.id);
   if (!readNovel(id)) throw new ContentError("Novel not found.", 404);
-  let lock = safePath("novels", id, ".write-lock");
-  try { fs.mkdirSync(lock); }
-  catch (error) {
-    if ((error as NodeJS.ErrnoException).code === "EEXIST") throw new ContentError("This novel is being saved. Retry shortly.", 409);
-    throw error;
-  }
-  try {
+  return withNovelLock(id, moved => {
     if (input.revision !== loadNovel(id).revision)
       throw new ContentError("This novel changed in another tab or editor. Reload before deleting it.", 409);
     const trash = safePath(".trash", "novels");
@@ -353,13 +400,10 @@ export function deleteNovel(input: Mutation): { deleted: true; id: string } {
     const destination = safePath(".trash", "novels", `${id}--${randomUUID()}`);
     // One atomic move retains the complete manuscript, snapshots and history.
     fs.renameSync(safePath("novels", id), destination);
-    lock = path.join(destination, ".write-lock");
-    for (const directory of [safePath("novels"), trash]) {
-      const descriptor = fs.openSync(directory, "r");
-      try { fs.fsyncSync(descriptor); } finally { fs.closeSync(descriptor); }
-    }
+    moved(destination);
+    syncDirectories(safePath("novels"), trash);
     return { deleted: true, id };
-  } finally { fs.rmdirSync(lock); }
+  });
 }
 
 export function mutateContent(input: Mutation): WorkspaceNovel {
@@ -380,19 +424,21 @@ export function mutateContent(input: Mutation): WorkspaceNovel {
   }
   const id = identifier(input.id);
   if (!readNovel(id)) throw new ContentError("Novel not found.", 404);
-  const lock = safePath("novels", id, ".write-lock");
-  try { fs.mkdirSync(lock); }
-  catch (error) {
-    if ((error as NodeJS.ErrnoException).code === "EEXIST")
-      throw new ContentError("This novel is being saved. Retry shortly. If Folio stopped during a save, see the recovery instructions in README.", 409);
-    throw error;
-  }
-  try {
+  return withNovelLock(id, () => {
     const current = loadNovel(id);
     if (input.revision !== current.revision)
       throw new ContentError("This novel changed in another tab or editor. Copy your unsaved text, then reload the latest version.", 409);
     let novel = structuredClone(current.novel);
     const writes: DraftWrite[] = [];
+    let change: HistoryChange = { action: String(input.action) };
+    // Changing a working file first freezes a published text that still points at it.
+    const replaceDraft = (position: number, title: string, markdown: string) => {
+      const chapter = novel.chapters[position], { published } = current.texts[position];
+      if (chapter.published && published) chapter.published.contentFile = snapshot(id, published.markdown, published.digest);
+      chapter.title = title;
+      chapter.contentFile = `chapter-${chapter.number}.md`;
+      writes.push({ file: chapter.contentFile, markdown });
+    };
     if (input.action === "updateNovel") {
       novel.title = text(input.title, "Title").trim();
       novel.author = text(input.author, "Author").trim();
@@ -433,20 +479,55 @@ export function mutateContent(input: Mutation): WorkspaceNovel {
         throw new ContentError("Order must contain every chapter exactly once.");
       novel.chapters = order.map(number => novel.chapters.find(chapter => chapter.number === number)!);
       if (novel.contents) novel.contents = novel.chapters.map(chapter => ({ type: "chapter", number: chapter.number }));
+    } else if (input.action === "replaceText") {
+      // One change, and so one history entry, for the whole replacement.
+      const pattern = searchPattern(text(input.find, "Search text"), { matchCase: input.matchCase === true, wholeWord: input.wholeWord === true });
+      const replacement = text(input.replace ?? "", "Replacement", MAX_REPLACE, true);
+      const numbers = new Set(Array.isArray(input.chapters) ? input.chapters : []);
+      if (!pattern) throw new ContentError("Search text must be between 1 and 200 characters.");
+      novel.chapters.forEach((chapter, position) => {
+        if (!numbers.has(chapter.number)) return;
+        const draft = current.texts[position].draft.markdown;
+        const title = replaceAll(chapter.title, pattern, replacement), markdown = replaceAll(draft, pattern, replacement);
+        if (title === chapter.title && markdown === draft) return;
+        replaceDraft(position, text(title, "Chapter title"), text(markdown, "Chapter content", 2_000_000, true));
+      });
+      if (!writes.length) throw new ContentError("Nothing matched in the chosen chapters. Reload to see the latest text.");
+    } else if (input.action === "restoreChapter") {
+      const number = input.number;
+      if (typeof number !== "number" || novel.chapters.some(chapter => chapter.number === number)) throw new ContentError("That chapter is already in the novel.");
+      const found = findDeleted(historyEntries(id), new Set(novel.chapters.map(chapter => chapter.number))).find(item => item.number === number);
+      if (!found) throw new ContentError("No retained copy of this chapter was found.", 404);
+      const old = found.entry.chapters.get(number)!;
+      // The retained working file is the newest text: it was the draft at deletion, or edited since.
+      const file = `chapter-${number}.md`;
+      if (!fs.existsSync(safePath("novels", id, file))) writes.push({ file, markdown: readMarkdown(id, old.draft) });
+      // Restored chapters come back as drafts: a deletion is not undone on a published site until you publish again.
+      const chapter = { number, title: old.title, contentFile: file, published: null };
+      const { after, volume } = restoredPosition(found.entry, number, new Set(novel.chapters.map(chapter => chapter.number)));
+      if (!novel.contents) novel.chapters.splice(after === undefined ? 0 : novel.chapters.findIndex(item => item.number === after) + 1, 0, chapter);
+      else {
+        const contents = structuredClone(novel.contents), entry = { type: "chapter" as const, number };
+        const home = contents.find(item => item.type === "volume" && item.id === volume);
+        if (home?.type === "volume") home.chapters.splice(home.chapters.findIndex(item => item.number === after) + 1, 0, entry);
+        else contents.splice(after === undefined ? 0 : contents.findIndex(item => item.type === "chapter" ? item.number === after : item.chapters.some(child => child.number === after)) + 1, 0, entry);
+        novel.chapters.push(chapter);
+        novel.contents = contents;
+        novel.chapters = chapterOrder(contents).map(number => novel.chapters.find(item => item.number === number)!);
+      }
+      change = { action: "restoreChapter", number };
     } else {
       const position = novel.chapters.findIndex(chapter => chapter.number === input.number);
       if (position < 0) throw new ContentError("Chapter not found.", 404);
-      const chapter = novel.chapters[position], { draft, published } = current.texts[position];
+      const chapter = novel.chapters[position], { draft } = current.texts[position];
+      change = { action: String(input.action), number: chapter.number };
       if (input.action === "saveChapter") {
-        const title = text(input.title, "Chapter title");
-        const markdown = text(input.markdown, "Chapter content", 2_000_000, true);
-        if (chapter.published && published) chapter.published.contentFile = snapshot(id, published.markdown, published.digest);
-        chapter.title = title;
-        chapter.contentFile = `chapter-${chapter.number}.md`;
-        writes.push({ file: chapter.contentFile, markdown });
+        replaceDraft(position, text(input.title, "Chapter title"), text(input.markdown, "Chapter content", 2_000_000, true));
       } else if (input.action === "publishChapter") {
-        // Freeze publication bytes, even for legacy files edited outside Folio.
-        chapter.published = { title: chapter.title, contentFile: snapshot(id, draft.markdown, draft.digest) };
+        // Freeze publication bytes, even for legacy files edited outside Folio. A revision keeps the first publication
+        // date, and a chapter published before dates were recorded stays undated rather than appearing new.
+        const date = chapter.published ? chapter.published.date : localTimestamp();
+        chapter.published = { title: chapter.title, contentFile: snapshot(id, draft.markdown, draft.digest), ...(date ? { date } : {}) };
         novel.publication = "published";
       } else if (input.action === "unpublishChapter") {
         chapter.published = null;
@@ -461,11 +542,264 @@ export function mutateContent(input: Mutation): WorkspaceNovel {
         if (!novel.chapters.some(item => item.published)) novel.publication = "draft";
       } else throw new ContentError("Unknown action.");
     }
-    commit(novel, writes, current);
+    commit(novel, writes, current, change);
     return workspaceNovel(id);
-  } finally { fs.rmdirSync(lock); }
+  });
 }
 
+// ---- History ----
+
+const HISTORY_FILE = /^(\d{1,16})-[0-9a-f-]{1,64}\.json$/;
+
+/** Reads one history file into the parts the history views need. */
+function parseHistory(id: string, file: string): HistoryEntry | null {
+  const target = safePath("novels", id, "history", file);
+  const cached = historyFiles.get(target);
+  if (cached) return cached;
+  let raw: Record<string, unknown>;
+  try { raw = record(JSON.parse(fs.readFileSync(target, "utf8"))); } catch { return null; }
+  const snapshotFile = (value: unknown) => typeof value === "string" && /^revisions\/[a-f0-9-]+\.md$/.test(value) ? value : null;
+  const volumes = new Map<number, string>();
+  let order: number[] = [];
+  if (Array.isArray(raw.contents)) {
+    for (const item of raw.contents as ContentsEntry[]) {
+      if (item?.type === "chapter") order.push(item.number);
+      else if (item?.type === "volume" && Array.isArray(item.chapters)) for (const child of item.chapters) { order.push(child.number); volumes.set(child.number, item.id); }
+    }
+  }
+  const chapters = new Map<number, HistoryChapter>(), references = new Set<string>();
+  for (const value of Array.isArray(raw.chapters) ? raw.chapters : []) {
+    const chapter = value && typeof value === "object" ? value as Record<string, unknown> : {};
+    const draft = snapshotFile(chapter.contentFile);
+    const published = chapter.published && typeof chapter.published === "object" ? snapshotFile((chapter.published as Record<string, unknown>).contentFile) : null;
+    if (draft) references.add(draft);
+    if (published) references.add(published);
+    // Entries written before snapshots existed point at working files, which have changed since.
+    if (typeof chapter.number !== "number" || typeof chapter.title !== "string" || !draft) continue;
+    chapters.set(chapter.number, { title: chapter.title, draft, published, volume: volumes.get(chapter.number) ?? null });
+  }
+  if (!order.length) order = [...chapters.keys()];
+  const change = raw.change && typeof raw.change === "object" ? raw.change as HistoryChange : undefined;
+  const entry: HistoryEntry = { file, time: Number(HISTORY_FILE.exec(file)![1]), change, order, chapters, references };
+  remember(historyFiles, target, entry, 20_000);
+  return entry;
+}
+
+function historyFileNames(id: string): string[] {
+  const directory = safePath("novels", id, "history");
+  if (!fs.existsSync(directory)) return [];
+  return fs.readdirSync(directory).filter(file => HISTORY_FILE.test(file))
+    .sort((a, b) => Number(HISTORY_FILE.exec(a)![1]) - Number(HISTORY_FILE.exec(b)![1]) || a.localeCompare(b));
+}
+
+/** The novel's readable history entries, oldest first. */
+function historyEntries(id: string): HistoryEntry[] {
+  return historyFileNames(id).map(file => parseHistory(id, file)).filter((entry): entry is HistoryEntry => !!entry);
+}
+
+/** Only the newest entry, without reading the rest: every save asks for it. */
+function newestHistoryEntry(id: string): HistoryEntry | null {
+  const newest = historyFileNames(id).at(-1);
+  return newest ? parseHistory(id, newest) : null;
+}
+
+function snapshotText(id: string, file: string): Text {
+  const markdown = readMarkdown(id, file);
+  return { markdown, digest: digest(markdown) };
+}
+
+/** Every saved version of a chapter, newest first. */
+export function chapterHistory(id: string, number: number): ChapterVersion[] {
+  const loaded = loadNovel(id);
+  const position = loaded.novel.chapters.findIndex(chapter => chapter.number === number);
+  if (position < 0) throw new ContentError("Chapter not found.", 404);
+  const chapter = loaded.novel.chapters[position], { draft, published } = loaded.texts[position];
+  const draftFile = `revisions/${draft.digest}.md`;
+  const modified = fs.statSync(safePath("novels", id, chapter.contentFile)).mtimeMs;
+  const versions = chapterVersions(historyEntries(id), number, { title: chapter.title, draft: draftFile, savedAt: modified });
+  const publishedFile = published && `revisions/${published.digest}.md`;
+  return versions.reverse().slice(0, 500).map((version, index) => {
+    const current = index === 0 && version.draft === draftFile && version.title === chapter.title;
+    const body = current ? draft : snapshotText(id, version.draft);
+    return { file: version.draft, title: version.title, savedAt: version.savedAt, wordCount: wordCount(body), current,
+      published: !!chapter.published && version.draft === publishedFile && version.title === chapter.published.title };
+  });
+}
+
+/** The text of one retained version. The current draft is offered under its snapshot name even before one is written. */
+export function readVersion(id: string, number: number, file: string): string {
+  if (!/^revisions\/[a-f0-9-]+\.md$/.test(file)) throw new ContentError("Invalid version.");
+  if (fs.existsSync(safePath("novels", identifier(id), file))) return readMarkdown(id, file);
+  const loaded = loadNovel(id), position = loaded.novel.chapters.findIndex(chapter => chapter.number === number);
+  const draft = loaded.texts[position]?.draft;
+  if (draft && file === `revisions/${draft.digest}.md`) return draft.markdown;
+  throw new ContentError("This version is no longer retained.", 404);
+}
+
+/** Deleted chapters that can still be restored, most recently deleted first. */
+export function deletedChapters(id: string): DeletedChapter[] {
+  const novel = readNovel(id);
+  if (!novel) throw new ContentError("Novel not found.", 404);
+  return findDeleted(historyEntries(id), new Set(novel.chapters.map(chapter => chapter.number))).map(({ number, entry }) => {
+    const chapter = entry.chapters.get(number)!;
+    const retained = safePath("novels", id, `chapter-${number}.md`);
+    const body = fs.existsSync(retained) ? fs.readFileSync(retained, "utf8") : readMarkdown(id, chapter.draft);
+    return { number, title: chapter.title, deletedAt: entry.time, wordCount: wordCount({ markdown: body, digest: digest(body) }) };
+  });
+}
+
+function directorySize(directory: string, files = fs.existsSync(directory) ? fs.readdirSync(directory) : []) {
+  return files.reduce((sum, file) => sum + (fs.statSync(path.join(directory, file), { throwIfNoEntry: false })?.size ?? 0), 0);
+}
+
+/** What a cleanup would remove: thinned-out history entries, then snapshots nothing refers to any more. */
+function cleanupPlan(id: string, now = Date.now()) {
+  const novel = readNovel(id);
+  if (!novel) throw new ContentError("Novel not found.", 404);
+  const entries = historyEntries(id);
+  const historyDirectory = safePath("novels", id, "history"), revisionDirectory = safePath("novels", id, "revisions");
+  // Keep what restoring each deleted chapter needs.
+  const protect = findDeleted(entries, new Set(novel.chapters.map(chapter => chapter.number))).map(item => item.entry.file);
+  const keep = entriesToKeep(entries, now, protect);
+  const removeEntries = entries.filter(entry => !keep.has(entry.file)).map(entry => entry.file);
+  // Snapshots the current index or a kept entry uses stay, including every published text.
+  const used = new Set<string>();
+  for (const chapter of novel.chapters) { used.add(chapter.contentFile); if (chapter.published) used.add(chapter.published.contentFile); }
+  for (const entry of entries) if (keep.has(entry.file)) for (const file of entry.references) used.add(file);
+  // Unreadable or unrecognised history files are never removed, and while any exist no snapshot is either.
+  const known = new Set(entries.map(entry => entry.file));
+  const unknown = fs.existsSync(historyDirectory) && fs.readdirSync(historyDirectory).some(file => file.endsWith(".json") && !known.has(file));
+  const removeFiles = unknown || !fs.existsSync(revisionDirectory) ? []
+    : fs.readdirSync(revisionDirectory).filter(file => /^[a-f0-9-]+\.md$/.test(file) && !used.has(`revisions/${file}`));
+  const bytes = directorySize(historyDirectory) + directorySize(revisionDirectory);
+  const freedBytes = directorySize(historyDirectory, removeEntries) + directorySize(revisionDirectory, removeFiles);
+  return { entries, removeEntries, removeFiles, usage: { entries: entries.length, bytes, removableEntries: removeEntries.length, removableFiles: removeFiles.length, freedBytes } };
+}
+
+export function historyUsage(id: string): HistoryUsage {
+  return cleanupPlan(identifier(id)).usage;
+}
+
+/** Thins out old history and deletes the snapshots it no longer needs. Returns the usage afterwards. */
+export function cleanHistory(input: Mutation): HistoryUsage {
+  const id = identifier(input.id);
+  if (!readNovel(id)) throw new ContentError("Novel not found.", 404);
+  withNovelLock(id, () => {
+    const { removeEntries, removeFiles } = cleanupPlan(id);
+    const historyDirectory = safePath("novels", id, "history"), revisionDirectory = safePath("novels", id, "revisions");
+    // Entries first: a crash part-way leaves only unreferenced snapshots, which the next cleanup removes.
+    for (const file of removeEntries) { fs.rmSync(path.join(historyDirectory, file), { force: true }); historyFiles.delete(path.join(historyDirectory, file)); }
+    if (removeEntries.length) syncDirectories(historyDirectory);
+    for (const file of removeFiles) { fs.rmSync(path.join(revisionDirectory, file), { force: true }); verifiedSnapshots.delete(path.join(revisionDirectory, file)); }
+    if (removeFiles.length) syncDirectories(revisionDirectory);
+  });
+  return historyUsage(id);
+}
+
+// ---- Trash ----
+
+const TRASH_ID = /^([a-z0-9][a-z0-9_-]{0,99})--([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})$/i;
+
+function trashId(value: unknown) {
+  if (typeof value !== "string" || !TRASH_ID.test(value)) throw new ContentError("Invalid trash entry.");
+  return value;
+}
+
+function folderSize(directory: string): number {
+  return fs.readdirSync(directory, { withFileTypes: true }).reduce((sum, entry) => {
+    const target = path.join(directory, entry.name);
+    return sum + (entry.isDirectory() ? folderSize(target) : entry.isFile() ? fs.statSync(target).size : 0);
+  }, 0);
+}
+
+/** Deleted novels kept in .trash/novels, most recently deleted first. */
+export function listTrash(): TrashedNovel[] {
+  const directory = safePath(".trash", "novels");
+  if (!fs.existsSync(directory)) return [];
+  return fs.readdirSync(directory, { withFileTypes: true }).filter(entry => entry.isDirectory() && TRASH_ID.test(entry.name)).map(entry => {
+    const folder = safePath(".trash", "novels", entry.name);
+    let index: Record<string, unknown> = {};
+    try { index = record(JSON.parse(fs.readFileSync(path.join(folder, "index.json"), "utf8"))); } catch { /* Listed by its folder name. */ }
+    const id = TRASH_ID.exec(entry.name)![1];
+    // Moving a folder into the trash updates its change time.
+    return { trashId: entry.name, id, title: typeof index.title === "string" ? index.title : id, author: typeof index.author === "string" ? index.author : "",
+      chapterCount: Array.isArray(index.chapters) ? index.chapters.length : 0, deletedAt: fs.statSync(folder).ctimeMs, bytes: folderSize(folder) };
+  }).sort((a, b) => b.deletedAt - a.deletedAt);
+}
+
+/** Moves a deleted novel back into the library under its original ID. */
+export function restoreNovel(input: Mutation): { restored: true; id: string } {
+  const name = trashId(input.trashId), id = TRASH_ID.exec(name)![1];
+  const source = safePath(".trash", "novels", name);
+  if (!fs.existsSync(source)) throw new ContentError("This novel is no longer in the trash.", 404);
+  if (fs.existsSync(path.join(source, ".write-lock"))) throw new ContentError("This novel was deleted during a save. See the recovery instructions in README.", 409);
+  fs.mkdirSync(safePath("novels"), { recursive: true });
+  const destination = safePath("novels", id);
+  if (fs.existsSync(destination)) throw new ContentError(`The library already has a novel with the ID “${id}”. Move it aside before restoring this one.`, 409);
+  fs.renameSync(source, destination);
+  syncDirectories(safePath("novels"), safePath(".trash", "novels"));
+  return { restored: true, id };
+}
+
+/** Permanently deletes novels from the trash. */
+export function purgeTrash(input: Mutation): TrashedNovel[] {
+  const names = Array.isArray(input.trashIds) ? input.trashIds.map(trashId) : [];
+  if (!names.length) throw new ContentError("Choose novels to delete permanently.");
+  for (const name of names) {
+    const folder = safePath(".trash", "novels", name);
+    if (fs.existsSync(folder)) fs.rmSync(folder, { recursive: true });
+  }
+  syncDirectories(safePath(".trash", "novels"));
+  return listTrash();
+}
+
+// ---- Notes ----
+
+const NOTES_LIMIT = 100_000, SUMMARY_LIMIT = 2_000;
+
+/** Private notes: one for the novel and a summary and notes for each chapter, in notes.json. Never exported. */
+export function readNotes(id: string): NovelNotes {
+  const file = safePath("novels", identifier(id), "notes.json");
+  if (!fs.existsSync(file)) return { novel: "", chapters: {} };
+  try {
+    const raw = record(JSON.parse(fs.readFileSync(file, "utf8")));
+    const chapters: Record<string, ChapterNotes> = {};
+    for (const [number, value] of Object.entries(raw.chapters && typeof raw.chapters === "object" ? raw.chapters : {})) {
+      const notes = value as Record<string, unknown>;
+      if (/^[1-9]\d*$/.test(number) && notes && typeof notes === "object")
+        chapters[number] = { summary: typeof notes.summary === "string" ? notes.summary : "", notes: typeof notes.notes === "string" ? notes.notes : "" };
+    }
+    return { novel: typeof raw.novel === "string" ? raw.novel : "", chapters };
+  } catch (error) { throw new ContentError(`${id}/notes.json: ${(error as Error).message}`); }
+}
+
+/**
+ * Saves the novel's notes, or one chapter's summary and notes. `base` is the text the editor started
+ * from; a different text on disk means another tab or editor changed it, and the save is refused.
+ */
+export function saveNotes(input: Mutation): NovelNotes {
+  const id = identifier(input.id);
+  const novel = readNovel(id);
+  if (!novel) throw new ContentError("Novel not found.", 404);
+  const base = record(input.base ?? {});
+  return withNovelLock(id, () => {
+    const notes = readNotes(id);
+    const conflict = () => new ContentError("These notes changed in another tab or editor. Copy your text, then reload.", 409);
+    if (input.chapter === undefined) {
+      if (base.notes !== notes.novel) throw conflict();
+      notes.novel = text(input.notes, "Notes", NOTES_LIMIT, true);
+    } else {
+      const number = input.chapter;
+      if (typeof number !== "number" || !novel.chapters.some(chapter => chapter.number === number)) throw new ContentError("Chapter not found.", 404);
+      const old = notes.chapters[number] ?? { summary: "", notes: "" };
+      if (base.summary !== old.summary || base.notes !== old.notes) throw conflict();
+      const next = { summary: text(input.summary ?? "", "Summary", SUMMARY_LIMIT, true), notes: text(input.notes ?? "", "Notes", NOTES_LIMIT, true) };
+      if (next.summary || next.notes) notes.chapters[number] = next; else delete notes.chapters[number];
+    }
+    atomicWrite(safePath("novels", id, "notes.json"), JSON.stringify(notes, null, 2) + "\n");
+    return notes;
+  });
+}
 
 function genreNames(): Record<string, string> {
   const file = safePath("genres.json");

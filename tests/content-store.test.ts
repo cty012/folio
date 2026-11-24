@@ -143,7 +143,8 @@ test('cached word counts and snapshot checks still notice files changed on disk'
   novel = mutate(workspaceNovel(novel.id), 'saveChapter', { number:2, title:'Second', markdown:'text' });
   const snapshot = path.join(directory,'novels',novel.id,novel.chapters[0].published!.contentFile);
   fs.writeFileSync(snapshot, 'one two thre!');
-  assert.throws(() => mutate(workspaceNovel(novel.id), 'saveChapter', { number:2, title:'Second', markdown:'more text' }), /retained snapshot was modified/);
+  // A repeated save of chapter 2 would share the last history entry; any other change writes one and checks snapshots.
+  assert.throws(() => mutate(workspaceNovel(novel.id), 'createChapter', { title:'Third' }), /retained snapshot was modified/);
 });
 
 test('chapters report when their saved draft differs from the published version', () => {

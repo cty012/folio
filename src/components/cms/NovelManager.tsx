@@ -1,7 +1,7 @@
 "use client";
 import { useState } from "react";
 import { useRouter } from "next/navigation";
-import type { GenreState, WorkspaceNovel } from "@/lib/definitions";
+import type { GenreState, NovelNotes, WorkspaceNovel } from "@/lib/definitions";
 import { bookView } from "@/lib/book-view";
 import BookDetails from "../BookDetails";
 import { useLabels } from "../Labels";
@@ -12,9 +12,13 @@ import DeleteDialog from "./DeleteDialog";
 import ContentsEditor from "./ContentsEditor";
 import { lastInVolume } from "@/lib/contents";
 import { CategoriesDialog, CharacterDialog, RelationDialog } from "./CastDialogs";
-export default function NovelManager({ initialNovel, genres }: { initialNovel: WorkspaceNovel; genres: GenreState }) {
+import { Icon } from "../Icons";
+import FindReplace from "./FindReplace";
+import { DeletedChaptersDialog, StorageDialog } from "./HistoryDialogs";
+import { NovelNotesPanel } from "./Notes";
+export default function NovelManager({ initialNovel, genres, notes }: { initialNovel: WorkspaceNovel; genres: GenreState; notes: NovelNotes }) {
   const [novel, setNovel] = useState(initialNovel); const t = useLabels(); const router = useRouter();
-  const [dialog, setDialog] = useState<"details" | "chapter" | "character" | "categories" | "relation" | "deleteNovel" | "deleteChapter" | "contents" | null>(null);
+  const [dialog, setDialog] = useState<"details" | "chapter" | "character" | "categories" | "relation" | "deleteNovel" | "deleteChapter" | "contents" | "findReplace" | "deleted" | "storage" | null>(null);
   const [chapterDestination, setChapterDestination] = useState("");
   const [deleteNumber, setDeleteNumber] = useState<number | null>(null);
   const [characterIndex, setCharacterIndex] = useState<number | null>(null);
@@ -32,9 +36,16 @@ export default function NovelManager({ initialNovel, genres }: { initialNovel: W
       setNovel(result); close(); next?.(result); router.refresh();
     } catch (error) { setError((error as Error).message); } finally { setBusy(false); }
   }
+  // Dialogs that save on their own report each new version of the novel here.
+  const changed = (next: WorkspaceNovel) => { setNovel(next); router.refresh(); };
+  const menuItems = <>
+    <button disabled={busy} onClick={() => setDialog("deleted")}><Icon name="history" size={15} />{t.deleted_chapters}</button>
+    <button disabled={busy} onClick={() => setDialog("storage")}><Icon name="storage" size={15} />{t.history_storage}</button>
+  </>;
   return <>
     {error && !dialog && <p className="page-width feedback error" role="alert">{error}</p>}
-    <BookDetails novel={bookView(novel)} busy={busy}
+    <BookDetails novel={bookView(novel)} busy={busy} menuItems={menuItems} onFindReplace={() => setDialog("findReplace")}
+      notes={<NovelNotesPanel novel={novel} initial={notes} />}
       onEdit={() => setDialog("details")} onOrganize={() => setDialog("contents")} onDeleteNovel={() => setDialog("deleteNovel")}
       onAddChapter={() => { setChapterDestination(""); setDialog("chapter"); }}
       onDeleteChapter={number => { setDeleteNumber(number); setDialog("deleteChapter"); }}
@@ -51,6 +62,9 @@ export default function NovelManager({ initialNovel, genres }: { initialNovel: W
         router.replace("/"); router.refresh();
       } catch (error) { setError((error as Error).message); setBusy(false); }
     }} />}
+    {dialog === "findReplace" && <FindReplace novel={novel} onChanged={changed} onClose={close} />}
+    {dialog === "deleted" && <DeletedChaptersDialog novel={novel} onChanged={changed} onClose={close} />}
+    {dialog === "storage" && <StorageDialog novelId={novel.id} onClose={close} />}
     {dialog === "contents" && <Modal title={t.organize_contents} onClose={close} busy={busy}>
       {error && <p className="feedback error" role="alert">{error}</p>}
       <ContentsEditor novel={novel} busy={busy} onCancel={close} onSave={contents => mutate("updateContents", { contents })} />

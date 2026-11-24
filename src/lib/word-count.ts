@@ -18,6 +18,11 @@ function readableText(node: Node): string {
 /** The counting code itself. Caches compare it, so editing the rules while the server runs never serves stale counts. */
 export const countingRules = () => [readableText, countWords].map(String).join("\n");
 
+/** The chapter's readable text on one line, for excerpts. */
+export function plainText(markdown: string): string {
+  return readableText(parser.parse(markdown) as Node).replace(/\s+/g, " ").trim();
+}
+
 /** Count chapter text, not Markdown syntax, image labels, or link destinations.
  * Each Han character counts as one; other letter/number runs count as words.
  */

@@ -22,11 +22,13 @@ export type Chapter = {
   title: string;
   /** Derived from chapter text; never stored in index.json. */
   wordCount?: number;
+  /** When the chapter was first published (ISO 8601 with the writer's UTC offset). Reader-facing. */
+  date?: string;
 };
 
 export type StoredChapter = Chapter & {
   contentFile: string;
-  published: { title: string; contentFile: string } | null;
+  published: { title: string; contentFile: string; date?: string } | null;
 };
 
 export type StoredNovel = Omit<Novel, "chapters"> & {
@@ -68,3 +70,23 @@ export type BookView = Omit<Novel, "chapters"> & {
   chapters: (Chapter & { state?: "draft" | "published" | "revised" })[];
 };
 export type GenreState = { genres: { id: string; name: string }[]; revision: string };
+
+/** One saved state of a chapter: an entry in its history, or the current draft. */
+export type ChapterVersion = {
+  /** The immutable snapshot holding this text, such as revisions/<sha256>.md. */
+  file: string;
+  title: string;
+  /** When this version was saved (ms since epoch); null for the earliest state history recorded. */
+  savedAt: number | null;
+  wordCount: number;
+  current: boolean;
+  /** The text readers currently see. */
+  published: boolean;
+};
+export type DeletedChapter = { number: number; title: string; deletedAt: number; wordCount: number };
+/** Disk used by a novel's history, and what a cleanup would remove. */
+export type HistoryUsage = { entries: number; bytes: number; removableEntries: number; removableFiles: number; freedBytes: number };
+export type TrashedNovel = { trashId: string; id: string; title: string; author: string; chapterCount: number; deletedAt: number; bytes: number };
+/** Private writing notes. Never exported. */
+export type ChapterNotes = { summary: string; notes: string };
+export type NovelNotes = { novel: string; chapters: Record<string, ChapterNotes> };

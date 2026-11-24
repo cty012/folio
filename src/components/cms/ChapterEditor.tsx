@@ -1,7 +1,7 @@
 "use client";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { countWords } from "@/lib/word-count";
-import type { WorkspaceNovel } from "@/lib/definitions";
+import type { ChapterNotes, WorkspaceNovel } from "@/lib/definitions";
 import { bookView } from "@/lib/book-view";
 import ReaderView from "../ReaderView";
 import { Icon } from "../Icons";
@@ -12,9 +12,14 @@ import Menu from "./Menu";
 import WordCount from "../WordCount";
 import { lastInVolume } from "@/lib/contents";
 import { proseClass } from "@/lib/prose";
+import VersionHistory from "./VersionHistory";
+import { ChapterNotesPanel } from "./Notes";
 
-export default function ChapterEditor({ initialNovel, number, initialHtml, initialPublishedHtml, startEditing = false }: {
-  initialNovel: WorkspaceNovel; number: number; initialHtml: string; initialPublishedHtml: string | null; startEditing?: boolean;
+const NOTES_OPEN_KEY = "folio:notes-open";
+
+export default function ChapterEditor({ initialNovel, number, initialHtml, initialPublishedHtml, initialNotes, startEditing = false, startNotes = false }: {
+  initialNovel: WorkspaceNovel; number: number; initialHtml: string; initialPublishedHtml: string | null;
+  initialNotes: ChapterNotes; startEditing?: boolean; startNotes?: boolean;
 }) {
   const t = useLabels();
   const [novel, setNovel] = useState(initialNovel);
@@ -30,12 +35,24 @@ export default function ChapterEditor({ initialNovel, number, initialHtml, initi
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [deleting, setDeleting] = useState(false);
+  const [history, setHistory] = useState(false);
+  const [notesOpen, setNotesOpen] = useState(startNotes);
+  const [hasNotes, setHasNotes] = useState(!!(initialNotes.summary || initialNotes.notes));
   const [message, setMessage] = useState("");
   const [recovery, setRecovery] = useState<{ title: string; markdown: string } | null>(null);
   const key = `folio:draft:${novel.id}:${number}`;
   const dirty = title !== chapter.title || markdown !== chapter.markdown;
   const allowNavigation = useRef(false);
 
+  // The notes panel stays open or closed across chapters, in this browser.
+  useEffect(() => {
+    try { if (localStorage.getItem(NOTES_OPEN_KEY) === "1") setNotesOpen(true); } catch { /* Closed by default. */ }
+  }, []);
+  function toggleNotes() {
+    const open = !notesOpen;
+    setNotesOpen(open);
+    try { localStorage.setItem(NOTES_OPEN_KEY, open ? "1" : "0"); } catch { /* Not remembered. */ }
+  }
   useEffect(() => {
     try {
       const copy = JSON.parse(localStorage.getItem(key) || "null");
@@ -103,7 +120,16 @@ export default function ChapterEditor({ initialNovel, number, initialHtml, initi
       forgetRecovery(); allowNavigation.current = true; window.location.reload();
     });
   }
-  const saveShortcut = (event: React.KeyboardEvent) => { if ((event.metaKey || event.ctrlKey) && event.key === "s") { event.preventDefault(); save(); } };
+  // ⌘S / Ctrl+S saves from anywhere on the page while editing, not only from the text fields.
+  // The notes panel handles the shortcut first for its own fields.
+  const latestSave = useRef(save);
+  latestSave.current = save;
+  useEffect(() => {
+    if (!editing) return;
+    const shortcut = (event: KeyboardEvent) => { if ((event.metaKey || event.ctrlKey) && event.key === "s") { event.preventDefault(); latestSave.current(); } };
+    window.addEventListener("keydown", shortcut);
+    return () => window.removeEventListener("keydown", shortcut);
+  }, [editing]);
   // Compares the saved draft with the published snapshot; unsaved typing is reported separately.
   const changed = !!chapter.published && chapter.unpublishedChanges;
   const upToDate = !!chapter.published && !chapter.unpublishedChanges;
@@ -120,12 +146,14 @@ export default function ChapterEditor({ initialNovel, number, initialHtml, initi
     {status}
     {editing && <WordCount count={liveWordCount} />}
     <span className="tools-spacer" />
+    <button className={hasNotes ? "button has-notes" : "button"} aria-pressed={notesOpen} aria-controls="chapter-notes" onClick={toggleNotes}><Icon name="note" size={15} />{t.notes}</button>
     {!editing ? <button className="button primary" disabled={busy} onClick={() => { setShowPublished(false); setEditing(true); }}><Icon name="edit" size={15} />{t.edit_chapter}</button> : <>
       <button className="button" disabled={busy} onClick={() => { if (dirty && !window.confirm(t.confirm_discard)) return; setTitle(chapter.title); setMarkdown(chapter.markdown); setEditing(false); setPreviewHtml(null); forgetRecovery(); }}>{t.close}</button>
       <button className="button primary" disabled={busy || !dirty || !title.trim()} onClick={save}><Icon name="check" size={15} />{busy ? t.saving : t.save_draft}</button>
     </>}
     <button className="button" disabled={busy || dirty || upToDate} title={upToDate ? t.matches_published : undefined} onClick={() => publish()}>{chapter.published ? t.publish_revision : t.publish_chapter}</button>
     <Menu label={t.more_actions}>
+      <button disabled={busy} onClick={() => { setError(""); setHistory(true); }}><Icon name="history" size={15} />{t.version_history}</button>
       {chapter.published && <button disabled={busy || dirty} onClick={() => publish(true)}>{t.unpublish}</button>}
       <button className="danger" disabled={busy || dirty || !!recovery} title={dirty || recovery ? t.delete_save_first : undefined} onClick={() => { setError(""); setDeleting(true); }}><Icon name="trash" size={15} />{t.delete_chapter}</button>
     </Menu>
@@ -136,13 +164,21 @@ export default function ChapterEditor({ initialNovel, number, initialHtml, initi
     {recovery && <div className="feedback recovery"><span>{t.recover_title}</span><button className="text-button" disabled={busy} onClick={() => { setTitle(recovery.title); setMarkdown(recovery.markdown); setEditing(true); setShowPublished(false); setRecovery(null); }}>{t.restore_text}</button><button className="text-button" disabled={busy} onClick={forgetRecovery}>{t.dismiss}</button></div>}
   </>;
   // While editing, the chapter heading itself becomes the title field.
-  const titleField = editing ? <label className="inline-title"><span className="sr-only">{t.chapter_title}</span><input className="chapter-title-input" value={title} maxLength={200} disabled={busy} placeholder={t.chapter_title} onChange={event => { setTitle(event.target.value); setMessage(""); }} onKeyDown={saveShortcut} /></label> : undefined;
+  const titleField = editing ? <label className="inline-title"><span className="sr-only">{t.chapter_title}</span><input className="chapter-title-input" value={title} maxLength={200} disabled={busy} placeholder={t.chapter_title} onChange={event => { setTitle(event.target.value); setMessage(""); }} /></label> : undefined;
   const editor = editing ? <section className="inline-editor">
     <div className="editor-tabs"><div className="segmented"><button aria-pressed={previewHtml === null} onClick={() => setPreviewHtml(null)} disabled={busy}>{t.write}</button><button aria-pressed={previewHtml !== null} disabled={busy} onClick={() => run(async () => { setPreviewHtml((await api<{ html: string }>({ action: "preview", markdown })).html); })}>{t.preview_draft}</button></div><span>Markdown</span></div>
-    {previewHtml !== null ? <article className={`${proseClass(previewHtml)} editor-preview`} dangerouslySetInnerHTML={{ __html: previewHtml }} /> : <label className="manuscript-field"><span className="sr-only">{t.markdown}</span><textarea value={markdown} disabled={busy} spellCheck placeholder={t.begin_writing} onChange={event => { setMarkdown(event.target.value); setMessage(""); }} onKeyDown={saveShortcut} /></label>}
+    {previewHtml !== null ? <article className={`${proseClass(previewHtml)} editor-preview`} dangerouslySetInnerHTML={{ __html: previewHtml }} /> : <label className="manuscript-field"><span className="sr-only">{t.markdown}</span><textarea value={markdown} disabled={busy} spellCheck placeholder={t.begin_writing} onChange={event => { setMarkdown(event.target.value); setMessage(""); }} /></label>}
     <div className="editor-footnote"><div><p>{t.save_hint}</p><p>{t.draft_hint} <code>{chapter.contentFile}</code></p></div><button className="text-button" disabled={busy} onClick={reload}>{t.reload_files}</button></div>
   </section> : undefined;
-  return <><ReaderView wordCount={comparing ? chapter.publishedWordCount ?? 0 : liveWordCount} novel={bookView(novel)} number={number} title={comparing ? chapter.published!.title : title} html={comparing ? publishedHtml! : savedHtml} toolbar={toolbar} notice={notice} editor={editor} titleField={titleField} />
+  // Kept mounted while hidden, so closing the panel never loses notes being typed.
+  const panel = <div id="chapter-notes" hidden={!notesOpen}><ChapterNotesPanel novelId={novel.id} number={number} initial={initialNotes} onSaved={notes => setHasNotes(!!(notes.summary || notes.notes))} /></div>;
+  return <><ReaderView panel={panel} wordCount={comparing ? chapter.publishedWordCount ?? 0 : liveWordCount} novel={bookView(novel)} number={number} title={comparing ? chapter.published!.title : title} html={comparing ? publishedHtml! : savedHtml} toolbar={toolbar} notice={notice} editor={editor} titleField={titleField} />
+    {history && <VersionHistory novelId={novel.id} number={number} savedTitle={chapter.title} savedMarkdown={chapter.markdown} onClose={() => setHistory(false)}
+      onRestore={(oldTitle, oldMarkdown) => {
+        if (dirty && !window.confirm(t.restore_discard)) return;
+        setTitle(oldTitle); setMarkdown(oldMarkdown); setEditing(true); setShowPublished(false); setPreviewHtml(null); setHistory(false);
+        setError(""); setMessage(t.restored_version);
+      }} />}
     {deleting && <DeleteDialog kind="chapter" removesVolume={lastInVolume(novel, number)} title={chapter.title} busy={busy} error={error} onClose={() => { setDeleting(false); setError(""); }} onConfirm={() => run(async () => {
       await mutate("deleteChapter");
       forgetRecovery(); allowNavigation.current = true;

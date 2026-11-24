@@ -21,7 +21,10 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
   const dictionary = getDictionary();
   // The appearance script sets theme and text-size attributes on <html> before hydration.
   return <html lang={getLanguage()} suppressHydrationWarning>
-    <head><script dangerouslySetInnerHTML={{ __html: appearanceScript }} /></head>
+    <head>
+      <script dangerouslySetInnerHTML={{ __html: appearanceScript }} />
+      {process.env.FOLIO_MODE !== "cms" && <link rel="alternate" type="application/atom+xml" title="Folio" href="/feed.xml" />}
+    </head>
     <body><Labels value={dictionary}>
       <a className="skip-link" href="#page-content">{dictionary.reading}</a>
       <header className="app-header"><div className="page-width header-inner">

@@ -14,8 +14,9 @@ npm run dev:cms
 Open the local URL printed by the server. Reading and writing use the same pages:
 
 - **Library:** create novels, edit each novel’s details, and add or rename genres beside the genre list. Search, filter, group, and sort your collection. Each novel gets a typographic cover generated from its title and author; its colour and layout follow the novel’s ID, so they stay the same when you rename it.
-- **Novel page:** edit its title, author, description, genre, and status. The **Contents** tab shows one volume at a time, chosen from the list of volumes beside it; **Find a chapter** searches every chapter by title or number. Add chapters, and arrange them with **Organize chapters & volumes**. **Characters** and **Relationships** have tabs of their own (see below). In each browser, the page remembers the last chapter you opened and offers **Continue reading**.
-- **Chapter page:** the novel's contents stay beside the text and fit the window; in novels with more than 40 chapters only the current volume starts expanded. Read the working manuscript, choose **Edit chapter** to write in place, and save with **Save draft** or **⌘S / Ctrl+S**. **Preview** renders unsaved Markdown in the same reading surface. You can also inspect the published version here.
+- **Library:** the **Trash** at the bottom of the genre list holds deleted novels until you restore them or delete them permanently. **Recently updated** sorts novels by their latest published chapter.
+- **Novel page:** edit its title, author, description, genre, and status. The **Contents** tab shows one volume at a time, chosen from the list of volumes beside it; **Find a chapter** searches every chapter by title or number, and **Find and replace** searches the text of every chapter. Novels with more than five chapters list their **Latest chapters** first. Add chapters, and arrange them with **Organize chapters & volumes**. **Characters** and **Relationships** have tabs of their own (see below), and the private **Notes** tab holds your notes for the novel and an outline of chapter summaries. The **⋯** menu offers **Deleted chapters** and **History & storage**. In each browser, the page remembers the last chapter you opened and offers **Continue reading**.
+- **Chapter page:** the novel's contents stay beside the text and fit the window; in novels with more than 40 chapters only the current volume starts expanded. Read the working manuscript, choose **Edit chapter** to write in place, and save with **Save draft** or **⌘S / Ctrl+S**. **Preview** renders unsaved Markdown in the same reading surface. You can also inspect the published version here. **Notes** opens the chapter's summary and notes above the text, and **Version history** in the **⋯** menu lists every saved version.
 
 The local build includes both drafts and published work in this navigation. Static exports use the same visual design and omit editing controls and unpublished content. The old `/studio/` URL redirects to the library.
 
@@ -32,6 +33,39 @@ npm run start:cms
 
 The CMS binds to this computer (`127.0.0.1`). Write requests require a matching local Origin and JSON content type. It is designed for a single trusted local user; do not expose it through a public proxy.
 
+## Version history
+
+Every save keeps the previous text, so nothing you save is lost. Choose **Version history** in a chapter's **⋯** menu to see each saved version with its time, title and word count; the version readers currently see is marked **Published**. Select a version to compare it with the current draft: removed text is struck through in red, added text is green, and long unchanged stretches fold away. **Full text** shows the version as readers would see it. **Restore into editor** puts that version's title and text in the editor as unsaved changes. Save to keep it (the draft it replaces stays in the history), or close the editor to leave things as they were.
+
+Saves of the same chapter less than 15 minutes apart share one history entry, so a long writing session doesn't fill the history with every intermediate draft. The text from before that run of saves is always kept, and so is every published text.
+
+**Deleted chapters**, in the novel's **⋯** menu, lists chapters that history can still bring back. **Restore** returns a chapter as a draft, in its old volume and position when they still exist; publish it again to put it back in exports.
+
+### Cleaning up history
+
+History grows with every save: each entry records the whole chapter list as well as the changed text, so large novels grow fastest. **History & storage**, in the novel's **⋯** menu, shows how much space the history uses and what a cleanup would free. A cleanup keeps:
+
+- every version from the last 7 days;
+- the last version of each day for 3 months;
+- the last version of each month before that;
+- the current drafts, every published text, and everything needed to restore deleted chapters.
+
+It then deletes snapshots in `revisions/` that nothing refers to any more. Removed versions can't be brought back. Cleanup never runs on its own, and it never changes your manuscript: open editors can keep saving. If a history file can't be read, cleanup leaves every snapshot in place.
+
+## Notes and outline
+
+Notes are private to the writing workspace and never exported. Each chapter has a **Summary** and **Notes**: choose **Notes** in the chapter toolbar to open them above the text while you read or write. The panel stays open or closed across chapters in this browser, and the **Notes** button shows a dot when a chapter has notes. Save notes with **Save notes**, or **⌘S / Ctrl+S** while typing in them; they are saved separately from the chapter, so saving one never conflicts with the other.
+
+The novel page's **Notes** tab holds notes for the whole novel and an **Outline**: every chapter's summary in reading order, grouped by volume. Select a chapter there to open it with its notes.
+
+Notes are stored in `notes.json` in the novel's folder. Edits made in another tab or editor are not overwritten: a stale save is refused. Notes have no version history.
+
+## Find and replace
+
+**Find and replace**, beside the novel's contents, searches chapter titles and saved drafts. Matches update as you type, with their surrounding text; **Match case** and **Whole words** narrow the search. Untick chapters to leave them alone, then choose **Replace in N chapters** and confirm.
+
+Replacing changes saved drafts and titles only, in one step. Published chapters keep their published text and show **Edited** until you publish them again, and each chapter's version history keeps the text from before the replacement. The search reads saved text, not unsaved typing in an open editor; save first. Markdown is searched as written, so a phrase broken up by formatting, such as `**Mara** Vale`, won't match `Mara Vale`.
+
 ## Appearance
 
 The **Aa** button in the header sets the theme (follow the system, light, or dark) and the reading text size. It is available in both the writing workspace and static exports. These choices are stored in the browser, not in your content folder, so each reader and each device keeps its own.
@@ -46,6 +80,21 @@ npm run preview:static
 The export is in `out/`; preview it at http://127.0.0.1:4173. Only published novels and published chapter snapshots are exported. The writing workspace, write API, working draft text, history, and content-folder files are excluded. Chapter URLs work directly on ordinary static hosts because the export uses directory-style URLs.
 
 Deploy only `out/`, never your content folder. Rebuild after publishing or changing order. Replace the previous deployment rather than adding files over it, so unpublished pages do not remain online.
+
+### Publication dates and feeds
+
+Publishing a chapter records when it was first published; publishing a revision keeps that date. The dates appear as each novel's **Updated** date and **Latest chapters**, and they give readers feeds to follow:
+
+- `out/feed.xml`: the 50 most recently published chapters across the library;
+- `out/novels/<id>/feed.xml`: the 50 most recent chapters of one novel.
+
+Both are Atom feeds with a short excerpt of each chapter. The library footer and each novel page link to them. Feed readers need full addresses, so set the address the site will be served from when you build:
+
+```sh
+FOLIO_SITE_URL=https://stories.example.com npm run build:static
+```
+
+Without `FOLIO_SITE_URL`, feed links are relative to the site, which some feed readers can't follow. Chapters published before Folio recorded dates have none, and publishing a revision doesn't add one, so they stay out of feeds instead of appearing as new. To date one now, unpublish it and publish it again.
 
 `npm run dev` aliases `dev:cms`, `npm run build` aliases `build:static`, and `npm start` aliases `start:cms`. The build mode is controlled by `FOLIO_MODE=cms|static`; the scripts set it for you. Development, CMS production, and static builds use separate Next.js output directories.
 
@@ -62,6 +111,7 @@ data/
         ├── index.json
         ├── chapter-1.md       # working draft; edit in any text editor
         ├── chapter-2.md
+        ├── notes.json         # private notes and chapter summaries; never exported
         ├── revisions/         # immutable published/backup Markdown snapshots
         │   └── <content-hash>.md
         └── history/           # previous indexes referring to saved snapshots
@@ -95,7 +145,7 @@ A new novel's index looks like this (IDs must use letters, numbers, hyphens or u
 }
 ```
 
-For fully manual publication, set `publication` to `published` and set a chapter's `published` value to `{"title":"The Beginning","contentFile":"chapter-1.md"}`. This uses that working file at build time. To freeze a manually published revision, copy the Markdown into `revisions/` under a hexadecimal filename, such as `abcdef.md`, and reference `revisions/abcdef.md` instead. The CMS creates content-hash snapshots automatically. Leave those snapshots unchanged to preserve publication and history.
+For fully manual publication, set `publication` to `published` and set a chapter's `published` value to `{"title":"The Beginning","contentFile":"chapter-1.md"}`. An optional `"date"` holds the first publication time in ISO 8601, such as `"2026-09-06T20:15:00+08:00"`; the CMS sets it when you publish. This uses that working file at build time. To freeze a manually published revision, copy the Markdown into `revisions/` under a hexadecimal filename, such as `abcdef.md`, and reference `revisions/abcdef.md` instead. The CMS creates content-hash snapshots automatically. Leave those snapshots unchanged to preserve publication and history. Each history file is the index from just before one change; its `change` field notes which change replaced it. A history cleanup deletes snapshots that neither `index.json` nor any remaining history file refers to, so reference a snapshot you add by hand from `index.json` before cleaning up.
 
 Existing Folio indexes without publication fields retain their original behavior: novels and chapters are published, using their `chapter-N.md` files. Opening them does not rewrite them. The first local save of a published chapter freezes its prior published text before changing the working draft.
 
@@ -190,9 +240,9 @@ Both actions show a confirmation dialog naming the item. Deletions reject stale 
 Deletion retains plain-text files for manual recovery:
 
 - A chapter is removed from `index.json`. Its saved Markdown stays in the novel folder, and the previous chapter entry and immutable snapshots remain in `history/`. To restore it, stop the CMS, copy that chapter entry from a history index into the current `chapters` array at the desired position, also add its `{ "type": "chapter", "number": N }` reference to the desired position in `contents` if that array exists, and set `publication` to `published` if you are restoring a published chapter to a draft novel. Snapshot references restore the version captured at deletion; switch `contentFile` to `chapter-N.md` if you want to use the retained working file. Chapter IDs are not reused while their retained files exist.
-- A novel's entire folder moves to `<content-folder>/.trash/novels/<original-id>--<unique-id>/`. To restore it, stop the CMS and move that folder back to `novels/<original-id>/`, using the `id` in its `index.json`. Do not overwrite an existing folder. If a crash left `.write-lock` in the archived folder, remove that empty lock only after confirming the CMS is stopped. Restart the CMS after recovery.
+- A novel's entire folder moves to `<content-folder>/.trash/novels/<original-id>--<unique-id>/`. **Trash**, at the bottom of the library's genre list, restores it to the library under its original ID, unless another novel now uses that ID. To restore it by hand instead, stop the CMS and move that folder back to `novels/<original-id>/`, using the `id` in its `index.json`. Do not overwrite an existing folder. If a crash left `.write-lock` in the archived folder, remove that empty lock only after confirming the CMS is stopped. Restart the CMS after recovery.
 
-There is no permanent-delete or restore interface yet. Retained files and trash are never included in static exports.
+Deleted chapters can be restored from **Deleted chapters** in the novel's **⋯** menu (see [Version history](#version-history)). In the **Trash**, **Delete permanently** erases one novel, including its chapters, history and notes, and **Empty trash** erases all of them; both ask first and can't be undone. Retained files and trash are never included in static exports.
 
 ## Development and testing data
 
@@ -301,9 +351,9 @@ If the process was forcibly stopped during a save:
 2. Remove the empty `.write-lock` directory inside that novel **only after confirming no writer is running**.
 3. Restart Folio and open the novel. A remaining `.pending.json` is replayed automatically; do not delete that journal.
 
-To restore an older revision, stop Folio, back up the novel, and copy the desired history JSON over `index.json`. Its references point to retained Markdown snapshots. You can copy a chosen working snapshot back to `chapter-N.md` and update `contentFile` accordingly; subsequent CMS saves also restore that canonical working filename. There is no graphical history browser yet.
+To restore an older revision, stop Folio, back up the novel, and copy the desired history JSON over `index.json`. Its references point to retained Markdown snapshots. You can copy a chosen working snapshot back to `chapter-N.md` and update `contentFile` accordingly; subsequent CMS saves also restore that canonical working filename. To bring back one chapter's text, use **Version history** instead (see [Version history](#version-history)).
 
-Back up the entire content directory. History is retained without automatic cleanup in this milestone. External text editors do not participate in Folio's filesystem lock; avoid editing the same file at the exact instant the CMS is saving it.
+Back up the entire content directory. History is kept until you clean it up from **History & storage**; nothing is removed automatically. External text editors do not participate in Folio's filesystem lock; avoid editing the same file at the exact instant the CMS is saving it.
 
 ## Validation
 
@@ -312,9 +362,9 @@ npm test
 npm run test:integration
 ```
 
-Unit tests cover saving, reopening, publication snapshots, external edit conflicts, history, interrupted transaction recovery, path checks, legacy compatibility, and Markdown sanitization. Integration tests use a temporary library, build and run the production CMS, exercise the complete two-chapter workflow, then build a static export and scan all exported bytes for private content and CMS code. They check direct chapter URLs and absent CMS/draft routes, then rebuild `out/` using the repository’s demo library. Your manuscripts are not modified by these tests.
+Unit tests cover saving, reopening, publication snapshots and dates, external edit conflicts, version history, restoring chapters and novels, history cleanup, notes, find and replace, text comparison, interrupted transaction recovery, path checks, legacy compatibility, and Markdown sanitization. Integration tests use a temporary library, build and run the production CMS, exercise the complete two-chapter workflow, then build a static export and scan all exported bytes for private content and CMS code. They check direct chapter URLs and absent CMS/draft routes, then rebuild `out/` using the repository’s demo library. Your manuscripts are not modified by these tests.
 
-Static routes use `*.public.tsx`. The CMS route tree uses `*.cms.tsx` / `*.cms.ts`, including the editing controls composed into the shared library, novel, and chapter views; `pageExtensions` selects exactly one tree at build time. Shared components and the content service remain ordinary TypeScript files.
+Static routes use `*.public.tsx`, and the feeds `*.public.ts`. The CMS route tree uses `*.cms.tsx` / `*.cms.ts`, including the editing controls composed into the shared library, novel, and chapter views; `pageExtensions` selects exactly one tree at build time. Shared components and the content service remain ordinary TypeScript files.
 
 
 ## Genres

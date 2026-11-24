@@ -7,6 +7,7 @@ export function bookView(novel: Omit<StoredNovel, "chapters"> & { chapters: (Sto
     characterRelations: novel.characterRelations ?? [],
     contents: novel.contents,
     chapters: novel.chapters.map(chapter => ({ number: chapter.number, title: chapter.title, wordCount: chapter.wordCount,
+      ...(chapter.published?.date ? { date: chapter.published.date } : {}),
       state: !chapter.published ? "draft" : chapter.unpublishedChanges ? "revised" : "published" })),
   };
 }

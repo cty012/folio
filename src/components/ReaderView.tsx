@@ -13,9 +13,11 @@ import { proseClass } from "@/lib/prose";
 const COLLAPSE_AFTER = 40;
 const RAIL_GAP = 16;
 
-export default function ReaderView({ novel, number, title, html, toolbar, editor, notice, wordCount, titleField }: {
+export default function ReaderView({ novel, number, title, html, toolbar, editor, notice, panel, wordCount, titleField }: {
   novel: BookView; number: number; title: string; html: string;
   toolbar?: React.ReactNode; editor?: React.ReactNode; notice?: React.ReactNode;
+  /** Shown between the toolbar and the page, such as the chapter's notes. */
+  panel?: React.ReactNode;
   wordCount?: number;
   /** Replaces the chapter heading while its title is being edited. */
   titleField?: React.ReactNode;
@@ -82,6 +84,7 @@ export default function ReaderView({ novel, number, title, html, toolbar, editor
         </div>
         <details className="mobile-contents"><summary><Icon name="list" size={16} />{t.contents}</summary>{contents("mobile-contents")}</details>
         {(toolbar || notice) && <div className={editor ? "reader-tools editing" : "reader-tools"}>{toolbar && <div className="reader-toolbar">{toolbar}</div>}{notice}</div>}
+        {panel}
         <div className="reader-paper">
           <header className="chapter-heading">
             <p className="eyebrow">{t.chapter.replace("{number}", String(index + 1))}</p>
